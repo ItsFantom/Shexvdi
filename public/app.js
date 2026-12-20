@@ -3,10 +3,10 @@
   const $ = (id) => document.getElementById(id);
 
   const els = {
-    landing: $('landing'), chat: $('chat'), online: $('online-count'),
+    landing: $('landing'), chat: $('chat'), online: $('online-count'), online2: $('online-count-2'),
     tags: $('tags'), tagInput: $('tag-input'), adult: $('adult'), start: $('start'), landingError: $('landing-error'),
-    remote: $('remote'), local: $('local'), status: $('status'), statusText: $('status-text'), common: $('common'),
-    mic: $('btn-mic'), cam: $('btn-cam'), next: $('btn-next'), report: $('btn-report'), stop: $('btn-stop'),
+    remote: $('remote'), local: $('local'), status: $('status'), statusText: $('status-text'),
+    mic: $('btn-mic'), cam: $('btn-cam'), action: $('btn-next'), actionLabel: $('action-label'), report: $('btn-report'), home: $('home'),
     messages: $('messages'), typing: $('typing'), form: $('chat-form'), input: $('chat-input'), send: $('send'), toast: $('toast'),
   };
 
@@ -22,7 +22,9 @@
   let matchId = null;
   let pending = [];
   let iceConfig = null;
-  let active = false;
+  let active = false; // in the chat room
+  let mode = 'ended'; // 'searching' | 'connected' | 'ended'
+  let confirmStop = false;
   let interests = [];
   let typingTimer = null;
 
@@ -37,32 +39,47 @@
     toast.t = setTimeout(() => els.toast.classList.remove('show'), ms);
   }
 
-  function sys(text) { addMsg(text, 'sys'); }
-  function addMsg(text, who) {
-    const d = document.createElement('div');
-    d.className = `msg ${who}`;
-    d.textContent = text;
-    els.messages.appendChild(d);
+  function line(cls, label, text) {
+    const p = document.createElement('p');
+    p.className = `line ${cls}`;
+    if (label) {
+      const b = document.createElement('b');
+      b.textContent = `${label}: `;
+      p.appendChild(b);
+    }
+    p.appendChild(document.createTextNode(text));
+    els.messages.appendChild(p);
     els.messages.scrollTop = els.messages.scrollHeight;
+    return p;
   }
+  const sys = (text) => line('sys', null, text);
 
-  function setSearching(text = 'Looking for someone…') {
-    els.status.hidden = false;
-    els.statusText.textContent = text;
-    els.common.hidden = true;
-    els.report.disabled = true;
-    els.input.disabled = true;
-    els.send.disabled = true;
+  function setMode(next) {
+    mode = next;
+    confirmStop = false;
+    els.action.classList.remove('really', 'new');
+    els.action.disabled = false;
+    const chatting = mode === 'connected';
+    els.input.disabled = !chatting;
+    els.send.disabled = !chatting;
+    els.report.disabled = !chatting;
     els.typing.hidden = true;
-  }
 
-  function setConnected(common) {
-    els.report.disabled = false;
-    els.input.disabled = false;
-    els.send.disabled = false;
-    if (common) {
-      els.common.textContent = `You both like: ${common}`;
-      els.common.hidden = false;
+    if (mode === 'searching') {
+      els.actionLabel.textContent = 'Stop';
+      els.status.hidden = false;
+      els.status.classList.remove('idle');
+      els.statusText.textContent = 'Looking for someone…';
+    } else if (mode === 'connected') {
+      els.actionLabel.textContent = 'Stop';
+      els.statusText.textContent = 'Connecting video…';
+      els.input.focus();
+    } else {
+      els.actionLabel.textContent = 'New';
+      els.action.classList.add('new');
+      els.status.hidden = false;
+      els.status.classList.add('idle');
+      els.statusText.textContent = 'Press New to meet someone';
     }
   }
 
@@ -88,16 +105,17 @@
     if (socket) return;
     socket = io({ transports: ['websocket', 'polling'] });
 
-    socket.on('online', (n) => { els.online.textContent = n; });
-    socket.on('waiting', () => setSearching());
+    socket.on('online', (n) => { els.online.textContent = n; els.online2.textContent = n; });
+    socket.on('waiting', () => { if (active && mode !== 'ended') setMode('searching'); });
     socket.on('matched', onMatched);
     socket.on('signal', onSignal);
     socket.on('partner-left', () => {
       teardownPeer();
-      sys('Stranger left.');
-      if (active) { setSearching(); socket.emit('next'); }
+      if (!active) return;
+      sys('Stranger has disconnected.');
+      setMode('ended');
     });
-    socket.on('chat', (text) => { els.typing.hidden = true; addMsg(text, 'them'); });
+    socket.on('chat', (text) => { els.typing.hidden = true; line('them', 'Stranger', text); });
     socket.on('typing', () => {
       els.typing.hidden = false;
       clearTimeout(typingTimer);
@@ -111,10 +129,14 @@
       els.landingError.textContent = `You've been temporarily banned after multiple reports. Try again after ${when}.`;
     });
     socket.on('disconnect', () => {
-      if (active) { teardownPeer(); setSearching('Reconnecting…'); }
+      if (active && mode !== 'ended') {
+        teardownPeer();
+        sys('Connection lost. Reconnecting…');
+        setMode('searching');
+      }
     });
     socket.on('connect', () => {
-      if (active) socket.emit('join', { adult: true, interests });
+      if (active && mode === 'searching') socket.emit('join', { adult: true, interests });
     });
   }
 
@@ -142,12 +164,19 @@
   }
 
   async function onMatched({ id, initiator, common }) {
+    if (!active) return;
     teardownPeer();
     matchId = id;
     els.messages.innerHTML = '';
-    sys('You\'re now chatting with a stranger. Say hi! 👋');
-    els.statusText.textContent = 'Connecting…';
-    setConnected(common);
+    sys("You're now chatting with a random stranger. Say hi!");
+    if (common) {
+      const p = sys('You both like ');
+      const em = document.createElement('em');
+      em.textContent = common;
+      p.appendChild(em);
+      p.appendChild(document.createTextNode('.'));
+    }
+    setMode('connected');
 
     const cfg = await getIce();
     if (matchId !== id) return;
@@ -164,8 +193,8 @@
     pc.onconnectionstatechange = () => {
       if (!pc || matchId !== id) return;
       if (pc.connectionState === 'failed') {
-        sys('Couldn\'t connect video. Finding someone else…');
-        next();
+        sys("Couldn't connect video with this stranger. Finding someone else…");
+        newChat(false);
       }
     };
 
@@ -178,7 +207,6 @@
 
   async function onSignal(data) {
     if (!data || data.id !== matchId) return;
-    // Signal may arrive before the peer connection exists (ICE fetch in flight).
     if (!pc) { setTimeout(() => onSignal(data), 100); return; }
     try {
       if (data.sdp) {
@@ -210,7 +238,7 @@
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-    } catch (e) {
+    } catch {
       els.start.disabled = false;
       els.landingError.textContent = 'Camera and microphone access is needed to video chat. Please allow it in your browser.';
       return;
@@ -219,19 +247,39 @@
     active = true;
     els.landing.hidden = true;
     els.chat.hidden = false;
-    els.messages.innerHTML = '';
-    setSearching();
-    connectSocket();
-    if (socket.connected) socket.emit('join', { adult: true, interests });
     els.start.disabled = false;
+    newChat(true);
   }
 
-  function next() {
-    if (!active) return;
+  function newChat(clear = true) {
     teardownPeer();
-    els.messages.innerHTML = '';
-    setSearching();
-    socket.emit('next');
+    if (clear) els.messages.innerHTML = '';
+    setMode('searching');
+    connectSocket();
+    if (socket.connected) socket.emit('join', { adult: true, interests });
+  }
+
+  function stopChat() {
+    teardownPeer();
+    socket.emit('stop');
+    sys(mode === 'searching' ? 'Stopped looking.' : 'You have disconnected.');
+    setMode('ended');
+  }
+
+  // Classic flow: Stop → Really? → (ends) → New
+  function onAction() {
+    if (!active) return;
+    if (mode === 'ended') return newChat(true);
+    if (mode === 'searching') return stopChat();
+    if (!confirmStop) {
+      confirmStop = true;
+      els.actionLabel.textContent = 'Really?';
+      els.action.classList.add('really');
+      clearTimeout(onAction.t);
+      onAction.t = setTimeout(() => { if (mode === 'connected') setMode('connected'); }, 3000);
+      return;
+    }
+    stopChat();
   }
 
   function leave() {
@@ -244,16 +292,25 @@
     els.landing.hidden = false;
     els.mic.classList.remove('off');
     els.cam.classList.remove('off');
+    mode = 'ended';
     updateStart();
   }
 
   function report() {
-    if (!matchId) return;
-    if (!confirm('Report this person for breaking the rules? You\'ll be moved to someone new.')) return;
+    if (mode !== 'connected') return;
+    if (!confirm("Report this person for breaking the rules? You'll be moved to someone new.")) return;
     teardownPeer();
     els.messages.innerHTML = '';
-    setSearching();
+    setMode('searching');
     socket.emit('report');
+  }
+
+  function sendMsg() {
+    const text = els.input.value.trim();
+    if (!text || mode !== 'connected') return;
+    socket.emit('chat', text);
+    line('me', 'You', text);
+    els.input.value = '';
   }
 
   function toggleTrack(kind, btn) {
@@ -269,8 +326,8 @@
   /* ---------------- events ---------------- */
   els.adult.addEventListener('change', updateStart);
   els.start.addEventListener('click', start);
-  els.next.addEventListener('click', next);
-  els.stop.addEventListener('click', leave);
+  els.action.addEventListener('click', onAction);
+  els.home.addEventListener('click', leave);
   els.report.addEventListener('click', report);
   els.mic.addEventListener('click', () => toggleTrack('audio', els.mic));
   els.cam.addEventListener('click', () => toggleTrack('video', els.cam));
@@ -291,22 +348,18 @@
     }
   });
 
-  els.form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = els.input.value.trim();
-    if (!text || !matchId) return;
-    socket.emit('chat', text);
-    addMsg(text, 'me');
-    els.input.value = '';
+  els.form.addEventListener('submit', (e) => { e.preventDefault(); sendMsg(); });
+  els.input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); }
   });
-  els.input.addEventListener('input', () => { if (matchId) socket.emit('typing'); });
+  els.input.addEventListener('input', () => { if (mode === 'connected') socket.emit('typing'); });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && active) { e.preventDefault(); next(); }
+    if (e.key === 'Escape' && active) { e.preventDefault(); onAction(); }
   });
   window.addEventListener('beforeunload', () => { if (socket) socket.emit('stop'); });
 
   renderTags();
   updateStart();
-  connectSocket(); // for the live "online" counter on the landing page
+  connectSocket();
 })();
