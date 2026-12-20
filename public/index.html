@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Shexvdi — meet someone new</title>
+  <title>Shexvdi — talk to strangers</title>
   <meta name="description" content="Shexvdi: free random video chat. Meet new people, one click at a time." />
   <meta name="theme-color" content="#f7f1ea" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)" />
@@ -11,64 +11,25 @@
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <!-- ============ LANDING ============ -->
-  <main id="landing" class="landing">
-    <header class="brand">
-      <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="12" cy="16" r="8"/><circle cx="20" cy="16" r="8"/></svg></span>
-      <span class="brand-name">Shexvdi</span>
-      <span class="online"><span class="dot"></span><span id="online-count">—</span> online</span>
-    </header>
-
-    <section class="hero">
-      <h1>Meet someone new,<br /><span class="soft">one hello at a time.</span></h1>
-      <p class="lead">Random video chat with people from everywhere. No account, no fuss — just press start.</p>
-
-      <div class="card">
-        <label class="field">
-          <span>Interests <em>(optional)</em></span>
-          <div class="tags" id="tags">
-            <input id="tag-input" type="text" maxlength="24" placeholder="music, cars, games… press Enter" autocomplete="off" />
-          </div>
-        </label>
-
-        <label class="check">
-          <input type="checkbox" id="adult" />
-          <span class="box" aria-hidden="true"></span>
-          <span>I'm <strong>18 or older</strong> and agree to the <a href="/terms" target="_blank">Terms &amp; Rules</a>.</span>
-        </label>
-
-        <button id="start" class="btn primary big" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 10.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3.5l5 4v-13z"/></svg>
-          Start chatting
-        </button>
-        <p id="landing-error" class="error" role="alert"></p>
-      </div>
-
-      <ul class="rules">
-        <li>Be kind. Nudity, harassment and anyone under 18 are not allowed.</li>
-        <li>Tap <strong>Report</strong> if someone breaks the rules — repeat offenders are banned.</li>
-      </ul>
-    </section>
-
-    <footer class="foot"><a href="/terms">Terms &amp; Rules</a> · <a href="/privacy">Privacy</a></footer>
-  </main>
-
-  <!-- ============ CHAT ============ -->
-  <div id="chat" class="chat" hidden>
+  <div id="chat" class="chat">
     <header class="topbar">
-      <button id="home" class="home" title="Back to start">
+      <div class="home">
         <span class="logo sm" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="12" cy="16" r="8"/><circle cx="20" cy="16" r="8"/></svg></span>
         <span class="brand-name">Shexvdi</span>
         <span class="tagline">talk to strangers!</span>
-      </button>
-      <span class="online"><span class="dot"></span><span id="online-count-2">—</span> online now</span>
+      </div>
+      <span class="online"><span class="dot"></span><span id="online-count">—</span> online now</span>
     </header>
 
     <main class="room">
       <section class="videos">
         <div class="vbox stranger">
           <video id="remote" autoplay playsinline></video>
-          <div id="status" class="status"><div class="spinner"></div><p id="status-text">Looking for someone…</p></div>
+          <div id="status" class="status idle">
+            <div class="spinner"></div>
+            <p id="status-text">Welcome to Shexvdi</p>
+            <button id="retry-cam" class="pillbtn" hidden>Allow camera</button>
+          </div>
           <span class="vlabel">Stranger</span>
           <button id="btn-report" class="vbtn report" title="Report this person" disabled>
             <svg viewBox="0 0 24 24"><path d="M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"/></svg> Report
@@ -92,8 +53,8 @@
         <div id="messages" class="messages" aria-live="polite"></div>
         <div id="typing" class="typing" hidden>Stranger is typing…</div>
         <form id="chat-form" class="bar">
-          <button type="button" id="btn-next" class="action">
-            <span id="action-label">Stop</span><small>Esc</small>
+          <button type="button" id="btn-next" class="action new" disabled>
+            <span id="action-label">Start</span><small>Esc</small>
           </button>
           <textarea id="chat-input" maxlength="500" rows="1" placeholder="Type a message…" disabled></textarea>
           <button id="send" class="action send" disabled>
@@ -102,6 +63,26 @@
         </form>
       </section>
     </main>
+    <footer class="mini-foot"><a href="/terms">Terms &amp; Rules</a> · <a href="/privacy">Privacy</a></footer>
+  </div>
+
+  <!-- ============ 18+ POP-UP ============ -->
+  <div id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+    <div class="gate-card">
+      <div class="gate-badge">18+</div>
+      <h2 id="gate-title">Are you 18 or older?</h2>
+      <p>Shexvdi connects you with random strangers on video. You must be an adult to use it.</p>
+      <ul>
+        <li>No nudity, harassment or hate.</li>
+        <li>Report anyone breaking the rules or who looks under 18.</li>
+      </ul>
+      <p class="small">By entering you agree to the <a href="/terms" target="_blank">Terms &amp; Rules</a>.</p>
+      <div class="gate-actions">
+        <button id="gate-no" class="action-btn ghost">I'm under 18</button>
+        <button id="gate-yes" class="action-btn primary">I'm 18+ — Enter</button>
+      </div>
+      <p id="gate-msg" class="gate-msg" hidden>Sorry, Shexvdi is only for adults. Please come back when you're 18.</p>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status"></div>

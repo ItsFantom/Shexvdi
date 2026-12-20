@@ -3,10 +3,10 @@
   const $ = (id) => document.getElementById(id);
 
   const els = {
-    landing: $('landing'), chat: $('chat'), online: $('online-count'), online2: $('online-count-2'),
-    tags: $('tags'), tagInput: $('tag-input'), adult: $('adult'), start: $('start'), landingError: $('landing-error'),
+    online: $('online-count'), gate: $('gate'), gateYes: $('gate-yes'), gateNo: $('gate-no'), gateMsg: $('gate-msg'),
+    retryCam: $('retry-cam'),
     remote: $('remote'), local: $('local'), status: $('status'), statusText: $('status-text'),
-    mic: $('btn-mic'), cam: $('btn-cam'), action: $('btn-next'), actionLabel: $('action-label'), report: $('btn-report'), home: $('home'),
+    mic: $('btn-mic'), cam: $('btn-cam'), action: $('btn-next'), actionLabel: $('action-label'), report: $('btn-report'),
     messages: $('messages'), typing: $('typing'), form: $('chat-form'), input: $('chat-input'), send: $('send'), toast: $('toast'),
   };
 
@@ -25,11 +25,11 @@
   let active = false; // in the chat room
   let mode = 'ended'; // 'searching' | 'connected' | 'ended'
   let confirmStop = false;
-  let interests = [];
   let typingTimer = null;
-
-  try { interests = JSON.parse(store.get('shexvdi.interests') || '[]').slice(0, 8); } catch { interests = []; }
-  if (store.get('shexvdi.adult') === '1') els.adult.checked = true;
+  const session = {
+    get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* ignore */ } },
+  };
 
   /* ---------------- helpers ---------------- */
   function toast(text, ms = 2600) {
@@ -83,29 +83,12 @@
     }
   }
 
-  function renderTags() {
-    els.tags.querySelectorAll('.tag').forEach((t) => t.remove());
-    interests.forEach((t, i) => {
-      const s = document.createElement('span');
-      s.className = 'tag';
-      s.textContent = t;
-      const x = document.createElement('button');
-      x.type = 'button';
-      x.setAttribute('aria-label', `Remove ${t}`);
-      x.textContent = '×';
-      x.onclick = () => { interests.splice(i, 1); saveTags(); renderTags(); };
-      s.appendChild(x);
-      els.tags.insertBefore(s, els.tagInput);
-    });
-  }
-  function saveTags() { store.set('shexvdi.interests', JSON.stringify(interests)); }
-
   /* ---------------- socket ---------------- */
   function connectSocket() {
     if (socket) return;
     socket = io({ transports: ['websocket', 'polling'] });
 
-    socket.on('online', (n) => { els.online.textContent = n; els.online2.textContent = n; });
+    socket.on('online', (n) => { els.online.textContent = n; });
     socket.on('waiting', () => { if (active && mode !== 'ended') setMode('searching'); });
     socket.on('matched', onMatched);
     socket.on('signal', onSignal);
@@ -122,11 +105,15 @@
       typingTimer = setTimeout(() => { els.typing.hidden = true; }, 2500);
     });
     socket.on('reported', () => toast('Thanks — report sent. Finding someone new.'));
-    socket.on('error-msg', (m) => { toast(m); els.landingError.textContent = m; });
+    socket.on('error-msg', (m) => toast(m));
     socket.on('banned', ({ until }) => {
       const when = new Date(until).toLocaleString();
-      leave();
-      els.landingError.textContent = `You've been temporarily banned after multiple reports. Try again after ${when}.`;
+      active = false;
+      teardownPeer();
+      setMode('ended');
+      els.action.disabled = true;
+      els.statusText.textContent = 'Temporarily banned';
+      sys(`You've been temporarily banned after multiple reports. Try again after ${when}.`);
     });
     socket.on('disconnect', () => {
       if (active && mode !== 'ended') {
@@ -136,7 +123,7 @@
       }
     });
     socket.on('connect', () => {
-      if (active && mode === 'searching') socket.emit('join', { adult: true, interests });
+      if (active && mode === 'searching') socket.emit('join', { adult: true });
     });
   }
 
@@ -229,25 +216,22 @@
 
   /* ---------------- actions ---------------- */
   async function start() {
-    els.landingError.textContent = '';
-    if (!els.adult.checked) return;
-    store.set('shexvdi.adult', '1');
-    els.start.disabled = true;
+    els.retryCam.hidden = true;
+    els.statusText.textContent = 'Waiting for camera…';
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
     } catch {
-      els.start.disabled = false;
-      els.landingError.textContent = 'Camera and microphone access is needed to video chat. Please allow it in your browser.';
+      els.status.classList.add('idle');
+      els.statusText.textContent = 'Shexvdi needs your camera and microphone.';
+      els.retryCam.hidden = false;
+      sys('Allow camera and microphone access in your browser, then press "Allow camera".');
       return;
     }
     els.local.srcObject = stream;
     active = true;
-    els.landing.hidden = true;
-    els.chat.hidden = false;
-    els.start.disabled = false;
     newChat(true);
   }
 
@@ -256,7 +240,7 @@
     if (clear) els.messages.innerHTML = '';
     setMode('searching');
     connectSocket();
-    if (socket.connected) socket.emit('join', { adult: true, interests });
+    if (socket.connected) socket.emit('join', { adult: true });
   }
 
   function stopChat() {
@@ -280,20 +264,6 @@
       return;
     }
     stopChat();
-  }
-
-  function leave() {
-    active = false;
-    teardownPeer();
-    if (socket) socket.emit('stop');
-    if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
-    els.local.srcObject = null;
-    els.chat.hidden = true;
-    els.landing.hidden = false;
-    els.mic.classList.remove('off');
-    els.cam.classList.remove('off');
-    mode = 'ended';
-    updateStart();
   }
 
   function report() {
@@ -321,32 +291,22 @@
     btn.classList.toggle('off', !on);
   }
 
-  function updateStart() { els.start.disabled = !els.adult.checked; }
-
   /* ---------------- events ---------------- */
-  els.adult.addEventListener('change', updateStart);
-  els.start.addEventListener('click', start);
+  els.gateYes.addEventListener('click', () => {
+    session.set('shexvdi.adult', '1');
+    els.gate.hidden = true;
+    start();
+  });
+  els.gateNo.addEventListener('click', () => {
+    els.gateMsg.hidden = false;
+    els.gateYes.disabled = true;
+    els.gateNo.disabled = true;
+  });
+  els.retryCam.addEventListener('click', start);
   els.action.addEventListener('click', onAction);
-  els.home.addEventListener('click', leave);
   els.report.addEventListener('click', report);
   els.mic.addEventListener('click', () => toggleTrack('audio', els.mic));
   els.cam.addEventListener('click', () => toggleTrack('video', els.cam));
-
-  els.tags.addEventListener('click', () => els.tagInput.focus());
-  els.tagInput.addEventListener('keydown', (e) => {
-    if ((e.key === 'Enter' || e.key === ',') && els.tagInput.value.trim()) {
-      e.preventDefault();
-      const v = els.tagInput.value.trim().toLowerCase().slice(0, 24);
-      if (!interests.includes(v) && interests.length < 8) interests.push(v);
-      els.tagInput.value = '';
-      saveTags();
-      renderTags();
-    } else if (e.key === 'Backspace' && !els.tagInput.value && interests.length) {
-      interests.pop();
-      saveTags();
-      renderTags();
-    }
-  });
 
   els.form.addEventListener('submit', (e) => { e.preventDefault(); sendMsg(); });
   els.input.addEventListener('keydown', (e) => {
@@ -359,7 +319,11 @@
   });
   window.addEventListener('beforeunload', () => { if (socket) socket.emit('stop'); });
 
-  renderTags();
-  updateStart();
-  connectSocket();
+  setMode('ended');
+  els.action.disabled = true;
+  els.status.classList.add('idle');
+  els.statusText.textContent = 'Welcome to Shexvdi';
+  connectSocket(); // live online counter
+  if (session.get('shexvdi.adult') === '1') { els.gate.hidden = true; start(); }
+  else els.gateYes.focus();
 })();
