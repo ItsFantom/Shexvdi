@@ -18,3 +18,12 @@ npm start   # http://localhost:3000
 | `MAX_SOCKETS_PER_IP` | 3 | Open tabs allowed per IP |
 
 Bans and the matching queue live in memory, so run a single instance (a restart clears bans).
+
+## Features
+- Country flag of the stranger (offline GeoIP via `fast-geoip`), "Meet: Anyone / Georgia only / <your country> only" filter.
+- "Stranger has no camera" cover when the remote video is black for 5s.
+- Sounds (synthesized, `public/sounds.js`) with a mute toggle.
+- Front/back camera switch (phones) and mirror toggle.
+- In-browser nudity check (NSFWJS MobileNetV2, self-hosted in `public/models/nsfw`): blurs, skips and auto-reports when Porn+Hentai > 0.8 on two checks in a row. Nothing leaves the browser except the report.
+
+`DEV_COUNTRY=GE` sets the country for local/private IPs when testing.

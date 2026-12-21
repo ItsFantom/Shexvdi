@@ -5,6 +5,7 @@ const http = require('http');
 const express = require('express');
 const helmet = require('helmet');
 const { Server } = require('socket.io');
+const geoip = require('fast-geoip');
 
 const PORT = process.env.PORT || 3000;
 const REPORTS_TO_BAN = Number(process.env.REPORTS_TO_BAN || 3);
@@ -90,31 +91,33 @@ function unpair(socket, reason = 'left') {
   partner.emit('partner-left', { reason });
 }
 
-function sharedInterest(a, b) {
-  if (!a.data.interests.length || !b.data.interests.length) return null;
-  return a.data.interests.find((t) => b.data.interests.includes(t)) || null;
+// Each side's country filter must accept the other side.
+function compatible(a, b) {
+  const okA = a.data.filter === 'any' || a.data.filter === b.data.country;
+  const okB = b.data.filter === 'any' || b.data.filter === a.data.country;
+  return okA && okB;
+}
+
+const PRIVATE_IP = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd|fe80|::ffff:127\.)/i;
+async function lookupCountry(ip) {
+  if (!ip || PRIVATE_IP.test(ip)) return process.env.DEV_COUNTRY || null;
+  try {
+    const r = await geoip.lookup(ip.replace(/^::ffff:/, ''));
+    return r?.country || null;
+  } catch {
+    return null;
+  }
 }
 
 function tryMatch(socket) {
   if (!socket.connected || partners.has(socket.id)) return;
   removeFromQueue(socket);
 
-  const live = waiting.filter((s) => s.connected && s.id !== socket.id);
+  const live = waiting.filter((s) => s.connected && s.id !== socket.id && compatible(socket, s));
   // Avoid re-matching the last few people unless they're the only ones around.
   const fresh = live.filter((s) => !socket.data.recent.has(s.id));
   const candidates = fresh.length ? fresh : live;
-  // Prefer someone with a common interest, otherwise anyone.
-  let match = null;
-  let common = null;
-  for (const c of candidates) {
-    const t = sharedInterest(socket, c);
-    if (t) {
-      match = c;
-      common = t;
-      break;
-    }
-  }
-  if (!match) match = candidates[0] || null;
+  const match = candidates[0] || null;
 
   if (!match) {
     waiting.push(socket);
@@ -130,8 +133,8 @@ function tryMatch(socket) {
     if (a.data.recent.size > 5) a.data.recent.delete(a.data.recent.values().next().value);
   }
   const id = Math.random().toString(36).slice(2, 10);
-  socket.emit('matched', { id, initiator: true, common });
-  match.emit('matched', { id, initiator: false, common });
+  socket.emit('matched', { id, initiator: true, country: match.data.country });
+  match.emit('matched', { id, initiator: false, country: socket.data.country });
 }
 
 function rateOk(socket, key, minMs) {
@@ -142,19 +145,51 @@ function rateOk(socket, key, minMs) {
   return true;
 }
 
-function cleanInterests(raw) {
-  if (!Array.isArray(raw)) return [];
-  return [...new Set(
-    raw
-      .map((s) => String(s).toLowerCase().trim().replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 24))
-      .filter(Boolean)
-  )].slice(0, 8);
+function cleanFilter(raw) {
+  const f = String(raw || 'any').toUpperCase();
+  return /^[A-Z]{2}$/.test(f) ? f : 'any';
+}
+
+// Count a report (manual or automatic) against the reporter's current partner.
+function fileReport(socket, kind) {
+  const partner = partners.get(socket.id);
+  if (!partner) return;
+  const ip = socket.data.ip;
+  const target = partner.data.ip;
+  const t = now();
+  socket.emit('reported', { kind });
+  unpair(socket, 'next');
+  if (target === ip) return tryMatch(socket);
+
+  const byReporter = reports.get(target) || new Map();
+  byReporter.set(ip, t);
+  for (const [r, ts] of byReporter) if (t - ts > 24 * 3600e3) byReporter.delete(r);
+  reports.set(target, byReporter);
+  console.log(`[report:${kind}] ${target} now has ${byReporter.size} report(s)`);
+
+  if (byReporter.size >= REPORTS_TO_BAN) {
+    bans.set(target, t + BAN_HOURS * 3600e3);
+    reports.delete(target);
+    for (const s of io.sockets.sockets.values()) {
+      if (s.data.ip === target) {
+        unpair(s, 'left');
+        s.emit('banned', { until: bans.get(target) });
+        s.disconnect(true);
+      }
+    }
+    console.log(`[ban] ${target} banned for ${BAN_HOURS}h after ${REPORTS_TO_BAN} reports`);
+  }
+  tryMatch(socket);
 }
 
 /* ---------------- sockets ---------------- */
 io.on('connection', (socket) => {
   const ip = clientIp(socket);
-  socket.data = { ip, interests: [], rate: {}, recent: new Set(), agreed: false, chatTimes: [] };
+  socket.data = { ip, country: null, filter: 'any', rate: {}, recent: new Set(), agreed: false, chatTimes: [] };
+  const countryReady = lookupCountry(ip).then((c) => {
+    socket.data.country = c;
+    socket.emit('hello', { country: c });
+  });
 
   if (isBanned(ip)) {
     socket.emit('banned', { until: bans.get(ip) });
@@ -167,17 +202,19 @@ io.on('connection', (socket) => {
   }
   socketsPerIp.set(ip, count);
 
-  socket.on('join', (payload = {}) => {
+  socket.on('join', async (payload = {}) => {
     if (!rateOk(socket, 'join', 600)) return;
     if (payload.adult !== true) return socket.emit('error-msg', 'You must confirm you are 18+.');
+    await countryReady;
     socket.data.agreed = true;
-    socket.data.interests = cleanInterests(payload.interests);
+    socket.data.filter = cleanFilter(payload.filter);
     unpair(socket, 'next');
     tryMatch(socket);
   });
 
-  socket.on('next', () => {
+  socket.on('next', (payload = {}) => {
     if (!socket.data.agreed || !rateOk(socket, 'next', 600)) return;
+    if (payload && payload.filter) socket.data.filter = cleanFilter(payload.filter);
     unpair(socket, 'next');
     tryMatch(socket);
   });
@@ -209,38 +246,10 @@ io.on('connection', (socket) => {
     if (partner && rateOk(socket, 'typing', 1000)) partner.emit('typing');
   });
 
-  socket.on('report', () => {
-    const partner = partners.get(socket.id);
-    if (!partner) return;
-    const target = partner.data.ip;
-    const t = now();
-    if (target === ip) {
-      socket.emit('reported');
-      unpair(socket, 'next');
-      return tryMatch(socket);
-    }
-    const byReporter = reports.get(target) || new Map();
-    byReporter.set(ip, t);
-    for (const [r, ts] of byReporter) if (t - ts > 24 * 3600e3) byReporter.delete(r);
-    reports.set(target, byReporter);
-
-    socket.emit('reported');
-    unpair(socket, 'next');
-
-    if (byReporter.size >= REPORTS_TO_BAN) {
-      bans.set(target, t + BAN_HOURS * 3600e3);
-      reports.delete(target);
-      for (const s of io.sockets.sockets.values()) {
-        if (s.data.ip === target) {
-          unpair(s, 'left');
-          s.emit('banned', { until: bans.get(target) });
-          s.disconnect(true);
-        }
-      }
-      console.log(`[ban] ${target} banned for ${BAN_HOURS}h after ${REPORTS_TO_BAN} reports`);
-    } else {
-      tryMatch(socket);
-    }
+  socket.on('report', () => fileReport(socket, 'user'));
+  // Sent by the in-browser nudity check; counts the same as a user report.
+  socket.on('nsfw-flag', () => {
+    if (rateOk(socket, 'nsfw', 3000)) fileReport(socket, 'auto');
   });
 
   socket.on('disconnect', () => {
