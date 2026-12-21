@@ -11,6 +11,7 @@
     messages: $('messages'), typing: $('typing'), form: $('chat-form'), input: $('chat-input'), send: $('send'), toast: $('toast'),
   };
 
+  els.filter = null; // set up below once helpers exist
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
@@ -33,7 +34,75 @@
   const Snd = window.ShexSounds;
   const regionNames = (() => { try { return new Intl.DisplayNames([navigator.language || 'en', 'en'], { type: 'region' }); } catch { return null; } })();
   const countryName = (cc) => (cc && regionNames ? regionNames.of(cc) : cc) || cc;
-  const flagEmoji = (cc) => cc.toUpperCase().replace(/./g, (ch) => String.fromCodePoint(127397 + ch.charCodeAt(0)));
+  const flagImg = (cc) => {
+    const img = document.createElement('img');
+    img.className = 'flag-img';
+    img.src = `/flags/${cc.toLowerCase()}.svg`;
+    img.alt = cc;
+    return img;
+  };
+  const globeIcon = () => {
+    const sp = document.createElement('span');
+    sp.className = 'globe';
+    sp.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.93 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.93 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14A8.2 8.2 0 0 1 4 12c0-.69.1-1.36.26-2h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.65 15.65 0 0 0 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z"/></svg>';
+    return sp;
+  };
+
+  // Custom dropdown so flags render as real images on every OS.
+  const Picker = (root) => {
+    const btn = root.querySelector('.picker-btn');
+    const cur = root.querySelector('.picker-cur');
+    const menu = root.querySelector('.picker-menu');
+    const opts = new Map();
+    const listeners = [];
+    let value = null;
+    const content = (o) => {
+      const frag = document.createDocumentFragment();
+      frag.appendChild(o.icon());
+      frag.appendChild(document.createTextNode(o.label));
+      return frag;
+    };
+    function render() {
+      const o = opts.get(value);
+      cur.innerHTML = '';
+      if (o) cur.appendChild(content(o));
+      menu.querySelectorAll('li').forEach((li) => li.setAttribute('aria-selected', li.dataset.value === value));
+    }
+    function close() { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      menu.hidden = !menu.hidden;
+      btn.setAttribute('aria-expanded', String(!menu.hidden));
+    });
+    document.addEventListener('click', (e) => { if (!root.contains(e.target)) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopImmediatePropagation(); close(); } }, true);
+    return {
+      get value() { return value; },
+      set value(v) { if (opts.has(v)) { value = v; render(); } },
+      has: (v) => opts.has(v),
+      add(v, label, icon) {
+        opts.set(v, { label, icon });
+        const li = document.createElement('li');
+        li.role = 'option';
+        li.dataset.value = v;
+        li.appendChild(content(opts.get(v)));
+        li.addEventListener('click', () => {
+          close();
+          if (v === value) return;
+          value = v;
+          render();
+          listeners.forEach((f) => f());
+        });
+        menu.appendChild(li);
+        if (value === null) value = v;
+        render();
+      },
+      onChange: (f) => listeners.push(f),
+    };
+  };
+  els.filter = Picker($('filter'));
+  els.filter.add('any', 'Anyone', globeIcon);
+  els.filter.add('GE', 'Georgia only', () => flagImg('GE'));
   const session = {
     get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* ignore */ } },
@@ -119,11 +188,8 @@
     socket.on('online', (n) => { els.online.textContent = n; });
     socket.on('hello', ({ country }) => {
       myCountry = country;
-      if (country && country !== 'GE' && !els.filter.querySelector(`option[value="${country}"]`)) {
-        const o = document.createElement('option');
-        o.value = country;
-        o.textContent = `${flagEmoji(country)} ${countryName(country)} only`;
-        els.filter.appendChild(o);
+      if (country && !els.filter.has(country)) {
+        els.filter.add(country, `${countryName(country)} only`, () => flagImg(country));
         if (store.get('shexvdi.filter') === country) els.filter.value = country;
       }
     });
@@ -201,7 +267,8 @@
     if (country) {
       const p = sys("You're now chatting with a random stranger from ");
       const em = document.createElement('em');
-      em.textContent = `${countryName(country)} ${flagEmoji(country)}`;
+      em.appendChild(flagImg(country));
+      em.appendChild(document.createTextNode(countryName(country)));
       p.appendChild(em);
       p.appendChild(document.createTextNode('. Say hi!'));
     } else {
@@ -402,8 +469,8 @@
   els.sound.addEventListener('click', () => { Snd.setMuted(!Snd.muted); Snd.unlock(); syncSoundBtn(); if (!Snd.muted) Snd.message(); });
   syncSoundBtn();
   const savedFilter = store.get('shexvdi.filter');
-  if (savedFilter && els.filter.querySelector(`option[value="${savedFilter}"]`)) els.filter.value = savedFilter;
-  els.filter.addEventListener('change', () => {
+  if (savedFilter && els.filter.has(savedFilter)) els.filter.value = savedFilter;
+  els.filter.onChange(() => {
     store.set('shexvdi.filter', els.filter.value);
     if (active && mode === 'searching') newChat(true);
     else if (active && mode === 'connected') toast('Applies from your next chat.');

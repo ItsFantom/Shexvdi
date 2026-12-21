@@ -240,3 +240,24 @@ kbd { font: 600 .7rem var(--font); background: rgba(255,255,255,.25); padding: 2
   .top-tools .online { display: none; }
   .flag { font-size: .72rem; }
 }
+
+/* ---------- flag picker ---------- */
+.picker { position: relative; }
+.picker-btn { display: inline-flex; align-items: center; gap: 6px; font: 600 .9rem var(--font); color: var(--ink); background: var(--bg);
+  border: 0; border-radius: 999px; padding: 5px 8px 5px 10px; cursor: pointer; }
+.picker-btn .caret { width: 18px; height: 18px; fill: var(--ink-2); }
+.picker-cur, .picker-menu li { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.flag-img { width: 22px; height: 16px; border-radius: 3px; object-fit: cover; box-shadow: 0 0 0 1px rgba(0,0,0,.12); flex: none; }
+.globe { width: 22px; height: 16px; display: grid; place-items: center; flex: none; }
+.globe svg { width: 17px; height: 17px; fill: #4f9bd9; }
+.picker-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 15; list-style: none; margin: 0; padding: 6px; min-width: 200px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.picker-menu li { display: flex; padding: 9px 12px; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: .92rem; }
+.picker-menu li:hover { background: var(--bg-2); }
+.picker-menu li[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--card)); }
+.line.sys em { display: inline-flex; align-items: center; gap: 6px; vertical-align: -3px; }
+.line.sys .flag-img { width: 20px; height: 15px; }
+@media (max-width: 760px) {
+  .picker-cur { font-size: 0; gap: 0; }   /* flag only on small screens */
+  .picker-btn { padding: 5px 4px 5px 8px; }
+}
