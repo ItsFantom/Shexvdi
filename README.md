@@ -27,3 +27,7 @@ Bans and the matching queue live in memory, so run a single instance (a restart 
 - In-browser nudity check (NSFWJS MobileNetV2, self-hosted in `public/models/nsfw`): blurs, skips and auto-reports when Porn+Hentai > 0.8 on two checks in a row. Nothing leaves the browser except the report.
 
 `DEV_COUNTRY=GE` sets the country for local/private IPs when testing.
+- Text-only mode (separate queue from video).
+- Gender filter: users say "I am" in the pop-up; "Meet: Everyone / Women / Men" — both sides' filters must match.
+- Camera effects: soft skin and background blur (MediaPipe selfie segmentation, self-hosted in `public/vendor/selfie`).
+- Share preview (`og.png`, Open Graph/Twitter tags) and installable app (`manifest.webmanifest`, `sw.js`, `icons/`).

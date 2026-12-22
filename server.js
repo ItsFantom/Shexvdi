@@ -20,7 +20,7 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
         styleSrc: ["'self'"],
         imgSrc: ["'self'", 'data:'],
         mediaSrc: ["'self'", 'blob:'],
@@ -48,7 +48,18 @@ app.get('/api/ice', (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ iceServers });
 });
 
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '1h' }));
+app.use(
+  express.static(path.join(__dirname, 'public'), {
+    extensions: ['html'],
+    maxAge: '7d',
+    setHeaders(res, file) {
+      // Pages, code and the service worker always revalidate so updates show up immediately.
+      if (/\.(html|js|css|webmanifest)$/.test(file) && !file.includes(`${path.sep}vendor${path.sep}`)) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    },
+  })
+);
 
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 64 * 1024 });
@@ -91,11 +102,12 @@ function unpair(socket, reason = 'left') {
   partner.emit('partner-left', { reason });
 }
 
-// Each side's country filter must accept the other side.
+// Same chat mode, and each side's country + gender filters must accept the other side.
 function compatible(a, b) {
-  const okA = a.data.filter === 'any' || a.data.filter === b.data.country;
-  const okB = b.data.filter === 'any' || b.data.filter === a.data.country;
-  return okA && okB;
+  if (a.data.mode !== b.data.mode) return false;
+  const country = (x, y) => x.data.filter === 'any' || x.data.filter === y.data.country;
+  const gender = (x, y) => x.data.want === 'any' || x.data.want === y.data.gender;
+  return country(a, b) && country(b, a) && gender(a, b) && gender(b, a);
 }
 
 const PRIVATE_IP = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd|fe80|::ffff:127\.)/i;
@@ -133,8 +145,9 @@ function tryMatch(socket) {
     if (a.data.recent.size > 5) a.data.recent.delete(a.data.recent.values().next().value);
   }
   const id = Math.random().toString(36).slice(2, 10);
-  socket.emit('matched', { id, initiator: true, country: match.data.country });
-  match.emit('matched', { id, initiator: false, country: socket.data.country });
+  const mode = socket.data.mode;
+  socket.emit('matched', { id, initiator: true, mode, country: match.data.country });
+  match.emit('matched', { id, initiator: false, mode, country: socket.data.country });
 }
 
 function rateOk(socket, key, minMs) {
@@ -143,6 +156,15 @@ function rateOk(socket, key, minMs) {
   if (t - last < minMs) return false;
   socket.data.rate[key] = t;
   return true;
+}
+
+const pick = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
+function applyPrefs(socket, payload) {
+  if (!payload || typeof payload !== 'object') return;
+  if ('filter' in payload) socket.data.filter = cleanFilter(payload.filter);
+  if ('mode' in payload) socket.data.mode = pick(payload.mode, ['video', 'text'], 'video');
+  if ('gender' in payload) socket.data.gender = pick(payload.gender, ['m', 'f', 'x'], 'x');
+  if ('want' in payload) socket.data.want = pick(payload.want, ['any', 'm', 'f'], 'any');
 }
 
 function cleanFilter(raw) {
@@ -185,7 +207,7 @@ function fileReport(socket, kind) {
 /* ---------------- sockets ---------------- */
 io.on('connection', (socket) => {
   const ip = clientIp(socket);
-  socket.data = { ip, country: null, filter: 'any', rate: {}, recent: new Set(), agreed: false, chatTimes: [] };
+  socket.data = { ip, country: null, filter: 'any', mode: 'video', gender: 'x', want: 'any', rate: {}, recent: new Set(), agreed: false, chatTimes: [] };
   const countryReady = lookupCountry(ip).then((c) => {
     socket.data.country = c;
     socket.emit('hello', { country: c });
@@ -207,14 +229,14 @@ io.on('connection', (socket) => {
     if (payload.adult !== true) return socket.emit('error-msg', 'You must confirm you are 18+.');
     await countryReady;
     socket.data.agreed = true;
-    socket.data.filter = cleanFilter(payload.filter);
+    applyPrefs(socket, payload);
     unpair(socket, 'next');
     tryMatch(socket);
   });
 
   socket.on('next', (payload = {}) => {
     if (!socket.data.agreed || !rateOk(socket, 'next', 600)) return;
-    if (payload && payload.filter) socket.data.filter = cleanFilter(payload.filter);
+    applyPrefs(socket, payload);
     unpair(socket, 'next');
     tryMatch(socket);
   });

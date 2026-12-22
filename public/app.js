@@ -3,35 +3,44 @@
   const $ = (id) => document.getElementById(id);
 
   const els = {
-    online: $('online-count'), gate: $('gate'), gateYes: $('gate-yes'), gateNo: $('gate-no'), gateMsg: $('gate-msg'),
-    retryCam: $('retry-cam'), filter: $('filter'), sound: $('btn-sound'), flag: $('flag'),
+    online: $('online-count'), gate: $('gate'), gateVideo: $('gate-video'), gateText: $('gate-text'), gateNo: $('gate-no'),
+    gateMsg: $('gate-msg'), gateGender: $('gate-gender'), modeSwitch: $('mode-switch'), install: $('btn-install'),
+    retryCam: $('retry-cam'), useText: $('use-text'), sound: $('btn-sound'), flag: $('flag'),
     nocam: $('nocam'), nocamSkip: $('nocam-skip'), nsfw: $('nsfw'), flip: $('btn-flip'), mirror: $('btn-mirror'),
+    fxBtn: $('btn-fx'), fxPanel: $('fx-panel'), fxSoft: $('fx-soft'), fxBlur: $('fx-blur'), fxNote: $('fx-note'),
     remote: $('remote'), local: $('local'), status: $('status'), statusText: $('status-text'),
-    mic: $('btn-mic'), cam: $('btn-cam'), action: $('btn-next'), actionLabel: $('action-label'), report: $('btn-report'),
+    mic: $('btn-mic'), cam: $('btn-cam'), action: $('btn-next'), actionLabel: $('action-label'),
+    report: $('btn-report'), reportText: $('btn-report-text'),
     messages: $('messages'), typing: $('typing'), form: $('chat-form'), input: $('chat-input'), send: $('send'), toast: $('toast'),
   };
 
-  els.filter = null; // set up below once helpers exist
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
   };
+  const session = {
+    get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* ignore */ } },
+  };
 
   /* ---------------- state ---------------- */
   let socket = null;
-  let stream = null;
+  let cam = null; // raw camera + mic stream
   let pc = null;
   let matchId = null;
   let pending = [];
   let iceConfig = null;
   let active = false; // in the chat room
   let mode = 'ended'; // 'searching' | 'connected' | 'ended'
+  let chatMode = store.get('shexvdi.mode') === 'text' ? 'text' : 'video';
+  let gender = ['m', 'f', 'x'].includes(store.get('shexvdi.gender')) ? store.get('shexvdi.gender') : 'x';
   let confirmStop = false;
   let typingTimer = null;
   let facing = 'user';
   let mirrored = store.get('shexvdi.mirror') !== '0';
-  let myCountry = null;
   const Snd = window.ShexSounds;
+
+  /* ---------------- small helpers ---------------- */
   const regionNames = (() => { try { return new Intl.DisplayNames([navigator.language || 'en', 'en'], { type: 'region' }); } catch { return null; } })();
   const countryName = (cc) => (cc && regionNames ? regionNames.of(cc) : cc) || cc;
   const flagImg = (cc) => {
@@ -41,14 +50,40 @@
     img.alt = cc;
     return img;
   };
-  const globeIcon = () => {
+  const svgIcon = (cls, path) => () => {
     const sp = document.createElement('span');
-    sp.className = 'globe';
-    sp.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.93 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.93 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14A8.2 8.2 0 0 1 4 12c0-.69.1-1.36.26-2h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.65 15.65 0 0 0 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z"/></svg>';
+    sp.className = cls;
+    sp.innerHTML = `<svg viewBox="0 0 24 24"><path d="${path}"/></svg>`;
     return sp;
   };
+  const globeIcon = svgIcon('globe', 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.93 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.93 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14A8.2 8.2 0 0 1 4 12c0-.69.1-1.36.26-2h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.650 15.650 0 0 0 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.910 3.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z');
+  const everyoneIcon = svgIcon('gicon any', 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z');
+  const maleIcon = svgIcon('gicon m', 'M9.5 11c1.93 0 3.5 1.57 3.5 3.5S11.43 18 9.5 18 6 16.43 6 14.5 7.57 11 9.5 11zm0-2C6.46 9 4 11.46 4 14.5S6.46 20 9.5 20s5.5-2.46 5.5-5.5c0-1.16-.36-2.23-.97-3.12L18 7.42V10h2V4h-6v2h2.58l-3.97 3.97C11.73 9.36 10.66 9 9.5 9z');
+  const femaleIcon = svgIcon('gicon f', 'M12 4c2.76 0 5 2.24 5 5s-2.24 5-5 5-5-2.24-5-5 2.24-5 5-5zm0-2C8.13 2 5 5.13 5 9c0 3.52 2.61 6.43 6 6.92V18H9v2h2v2h2v-2h2v-2h-2v-2.08c3.39-.49 6-3.4 6-6.92 0-3.87-3.13-7-7-7z');
 
-  // Custom dropdown so flags render as real images on every OS.
+  function toast(text, ms = 2800) {
+    els.toast.textContent = text;
+    els.toast.classList.add('show');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => els.toast.classList.remove('show'), ms);
+  }
+
+  function line(cls, label, text) {
+    const p = document.createElement('p');
+    p.className = `line ${cls}`;
+    if (label) {
+      const b = document.createElement('b');
+      b.textContent = `${label}: `;
+      p.appendChild(b);
+    }
+    if (text) p.appendChild(document.createTextNode(text));
+    els.messages.appendChild(p);
+    els.messages.scrollTop = els.messages.scrollHeight;
+    return p;
+  }
+  const sys = (text) => line('sys', null, text);
+
+  /* ---------------- dropdown with real images ---------------- */
   const Picker = (root) => {
     const btn = root.querySelector('.picker-btn');
     const cur = root.querySelector('.picker-cur');
@@ -59,7 +94,10 @@
     const content = (o) => {
       const frag = document.createDocumentFragment();
       frag.appendChild(o.icon());
-      frag.appendChild(document.createTextNode(o.label));
+      const t = document.createElement('span');
+      t.className = 'picker-text';
+      t.textContent = o.label;
+      frag.appendChild(t);
       return frag;
     };
     function render() {
@@ -71,8 +109,10 @@
     function close() { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      menu.hidden = !menu.hidden;
-      btn.setAttribute('aria-expanded', String(!menu.hidden));
+      const open = menu.hidden;
+      document.querySelectorAll('.picker-menu').forEach((m) => { m.hidden = true; });
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
     });
     document.addEventListener('click', (e) => { if (!root.contains(e.target)) close(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopImmediatePropagation(); close(); } }, true);
@@ -83,7 +123,7 @@
       add(v, label, icon) {
         opts.set(v, { label, icon });
         const li = document.createElement('li');
-        li.role = 'option';
+        li.setAttribute('role', 'option');
         li.dataset.value = v;
         li.appendChild(content(opts.get(v)));
         li.addEventListener('click', () => {
@@ -100,36 +140,44 @@
       onChange: (f) => listeners.push(f),
     };
   };
-  els.filter = Picker($('filter'));
-  els.filter.add('any', 'Anyone', globeIcon);
-  els.filter.add('GE', 'Georgia only', () => flagImg('GE'));
-  const session = {
-    get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
-    set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* ignore */ } },
-  };
 
-  /* ---------------- helpers ---------------- */
-  function toast(text, ms = 2600) {
-    els.toast.textContent = text;
-    els.toast.classList.add('show');
-    clearTimeout(toast.t);
-    toast.t = setTimeout(() => els.toast.classList.remove('show'), ms);
+  const countryPick = Picker($('filter'));
+  countryPick.add('any', 'Anyone', globeIcon);
+  countryPick.add('GE', 'Georgia only', () => flagImg('GE'));
+  const wantPick = Picker($('want'));
+  wantPick.add('any', 'Everyone', everyoneIcon);
+  wantPick.add('f', 'Women', femaleIcon);
+  wantPick.add('m', 'Men', maleIcon);
+  {
+    const c = store.get('shexvdi.filter');
+    if (c && countryPick.has(c)) countryPick.value = c;
+    const w = store.get('shexvdi.want');
+    if (w && wantPick.has(w)) wantPick.value = w;
   }
 
-  function line(cls, label, text) {
-    const p = document.createElement('p');
-    p.className = `line ${cls}`;
-    if (label) {
-      const b = document.createElement('b');
-      b.textContent = `${label}: `;
-      p.appendChild(b);
-    }
-    p.appendChild(document.createTextNode(text));
-    els.messages.appendChild(p);
-    els.messages.scrollTop = els.messages.scrollHeight;
-    return p;
+  const prefs = () => ({ filter: countryPick.value, want: wantPick.value, gender, mode: chatMode });
+
+  /* ---------------- UI state ---------------- */
+  function hideCovers() {
+    els.nocam.hidden = true;
+    els.flag.hidden = true;
+    watch.reset();
   }
-  const sys = (text) => line('sys', null, text);
+
+  function showFlag(cc) {
+    els.flag.innerHTML = '';
+    if (!cc) { els.flag.hidden = true; return; }
+    els.flag.appendChild(flagImg(cc));
+    els.flag.appendChild(document.createTextNode(countryName(cc)));
+    els.flag.title = countryName(cc);
+    els.flag.hidden = false;
+  }
+
+  function searchingText() {
+    const where = countryPick.value !== 'any' ? ` in ${countryName(countryPick.value)}` : '';
+    const who = { any: 'someone', m: 'a man', f: 'a woman' }[wantPick.value];
+    return `Looking for ${who}${where}…`;
+  }
 
   function setMode(next) {
     mode = next;
@@ -140,19 +188,26 @@
     els.input.disabled = !chatting;
     els.send.disabled = !chatting;
     els.report.disabled = !chatting;
+    els.reportText.disabled = !chatting;
     els.typing.hidden = true;
+    els.messages.querySelector('.searching')?.remove();
 
     if (mode === 'searching') {
       els.actionLabel.textContent = 'Stop';
       els.status.hidden = false;
       els.status.classList.remove('idle');
-      const f = els.filter.value;
-      els.statusText.textContent = f === 'any' ? 'Looking for someone…' : `Looking for someone in ${countryName(f)}…`;
+      els.statusText.textContent = searchingText();
       hideCovers();
+      if (chatMode === 'text') {
+        const p = sys(searchingText());
+        p.classList.add('searching');
+        p.prepend(Object.assign(document.createElement('span'), { className: 'mini-spin' }));
+      }
     } else if (mode === 'connected') {
       els.actionLabel.textContent = 'Stop';
       els.statusText.textContent = 'Connecting video…';
-      els.input.focus();
+      if (chatMode === 'text') els.status.hidden = true;
+      if (matchMedia('(pointer:fine)').matches) els.input.focus();
     } else {
       els.actionLabel.textContent = 'New';
       els.action.classList.add('new');
@@ -162,22 +217,9 @@
     }
   }
 
-  function hideCovers() {
-    els.nocam.hidden = true;
-    els.flag.hidden = true;
-    watch.reset();
-  }
-
-  function showFlag(cc) {
-    els.flag.innerHTML = '';
-    if (!cc) { els.flag.hidden = true; return; }
-    const img = document.createElement('img');
-    img.src = `/flags/${cc.toLowerCase()}.svg`;
-    img.alt = cc;
-    els.flag.appendChild(img);
-    els.flag.appendChild(document.createTextNode(countryName(cc)));
-    els.flag.title = countryName(cc);
-    els.flag.hidden = false;
+  function renderModeSwitch() {
+    els.modeSwitch.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === chatMode)));
+    document.body.classList.toggle('text-mode', chatMode === 'text');
   }
 
   /* ---------------- socket ---------------- */
@@ -187,13 +229,12 @@
 
     socket.on('online', (n) => { els.online.textContent = n; });
     socket.on('hello', ({ country }) => {
-      myCountry = country;
-      if (country && !els.filter.has(country)) {
-        els.filter.add(country, `${countryName(country)} only`, () => flagImg(country));
-        if (store.get('shexvdi.filter') === country) els.filter.value = country;
+      if (country && !countryPick.has(country)) {
+        countryPick.add(country, `${countryName(country)} only`, () => flagImg(country));
+        if (store.get('shexvdi.filter') === country) countryPick.value = country;
       }
     });
-    socket.on('waiting', () => { if (active && mode !== 'ended') setMode('searching'); });
+    socket.on('waiting', () => { if (active && mode === 'connected') setMode('searching'); });
     socket.on('matched', onMatched);
     socket.on('signal', onSignal);
     socket.on('partner-left', () => {
@@ -230,9 +271,153 @@
       }
     });
     socket.on('connect', () => {
-      if (active && mode === 'searching') socket.emit('join', { adult: true, filter: els.filter.value });
+      if (active && mode === 'searching') socket.emit('join', { adult: true, ...prefs() });
     });
   }
+
+  /* ---------------- camera effects (soft skin / background blur) ---------------- */
+  const Effects = (() => {
+    const src = document.createElement('video');
+    src.muted = true;
+    src.playsInline = true;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    let outTrack = null;
+    let soft = false;
+    let blur = false;
+    let running = false;
+    let seg = null;
+    let segLoading = null;
+    let mask = null;
+    let segBusy = false;
+    const changeListeners = [];
+
+    function loadSegmenter() {
+      if (seg) return Promise.resolve(seg);
+      if (segLoading) return segLoading;
+      segLoading = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = '/vendor/selfie/selfie_segmentation.js';
+        s.onload = async () => {
+          try {
+            const m = new window.SelfieSegmentation({ locateFile: (f) => `/vendor/selfie/${f}` });
+            m.setOptions({ modelSelection: 1, selfieMode: false });
+            m.onResults((r) => { mask = r.segmentationMask; });
+            await m.initialize();
+            seg = m;
+            resolve(m);
+          } catch (e) { reject(e); }
+        };
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+      segLoading.catch(() => { segLoading = null; });
+      return segLoading;
+    }
+
+    function frame() {
+      if (!running) return;
+      const vw = src.videoWidth;
+      const vh = src.videoHeight;
+      if (vw && vh) {
+        const scale = Math.min(1, 640 / vw);
+        const w = Math.round(vw * scale);
+        const h = Math.round(vh * scale);
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+        const softFilter = 'brightness(1.06) contrast(0.95) saturate(1.08)';
+        ctx.save();
+        ctx.clearRect(0, 0, w, h);
+        if (blur && mask) {
+          ctx.filter = 'blur(3px)';
+          ctx.drawImage(mask, 0, 0, w, h); // person area becomes opaque
+          ctx.filter = soft ? softFilter : 'none';
+          ctx.globalCompositeOperation = 'source-in';
+          ctx.drawImage(src, 0, 0, w, h);
+          ctx.globalCompositeOperation = 'destination-over';
+          ctx.filter = 'blur(14px)';
+          ctx.drawImage(src, -20, -20, w + 40, h + 40);
+        } else {
+          ctx.filter = soft ? softFilter : 'none';
+          ctx.drawImage(src, 0, 0, w, h);
+        }
+        ctx.restore();
+        if (soft) {
+          // gentle glow: a blurred copy on top smooths skin without hiding detail
+          ctx.save();
+          ctx.globalAlpha = 0.32;
+          ctx.filter = 'blur(2.5px) brightness(1.08)';
+          ctx.drawImage(canvas, 0, 0);
+          ctx.restore();
+        }
+        if (blur && seg && !segBusy) {
+          segBusy = true;
+          seg.send({ image: src }).catch(() => {}).finally(() => { segBusy = false; });
+        }
+      }
+      if (src.requestVideoFrameCallback) src.requestVideoFrameCallback(frame);
+      else requestAnimationFrame(frame);
+    }
+
+    function start() {
+      if (running) return;
+      running = true;
+      outTrack = canvas.captureStream(30).getVideoTracks()[0];
+      frame();
+    }
+    function stop() {
+      running = false;
+      if (outTrack) { outTrack.stop(); outTrack = null; }
+      mask = null;
+    }
+    function emit() { changeListeners.forEach((f) => f()); }
+
+    async function set(next) {
+      soft = !!next.soft;
+      const wantBlur = !!next.blur;
+      if (wantBlur && !seg) {
+        els.fxNote.hidden = false;
+        els.fxNote.textContent = 'Loading background blur…';
+        try { await loadSegmenter(); } catch (e) {
+          console.warn(e);
+          els.fxNote.textContent = "Background blur isn't supported on this device.";
+          els.fxBlur.checked = false;
+          blur = false;
+          if (!soft && running) { stop(); emit(); }
+          return;
+        }
+        els.fxNote.hidden = true;
+      }
+      blur = wantBlur;
+      const on = soft || blur;
+      if (on && !running) { start(); emit(); }
+      else if (!on && running) { stop(); emit(); }
+    }
+
+    return {
+      setSource(stream) {
+        src.srcObject = stream ? new MediaStream(stream.getVideoTracks()) : null;
+        if (stream) src.play().catch(() => {});
+      },
+      outputTrack() { return running ? outTrack : cam?.getVideoTracks()[0] || null; },
+      set,
+      off() { stop(); soft = false; blur = false; els.fxSoft.checked = false; els.fxBlur.checked = false; els.fxBtn.classList.remove('active'); },
+      onChange: (f) => changeListeners.push(f),
+    };
+  })();
+
+  function refreshLocalPreview() {
+    const t = Effects.outputTrack();
+    els.local.srcObject = t ? new MediaStream([t]) : null;
+    applyMirror();
+  }
+
+  async function swapOutgoingVideo() {
+    refreshLocalPreview();
+    const t = Effects.outputTrack();
+    const sender = pc?.getSenders().find((x) => x.track && x.track.kind === 'video');
+    if (sender && t) await sender.replaceTrack(t).catch(() => {});
+  }
+  Effects.onChange(swapOutgoingVideo);
 
   /* ---------------- WebRTC ---------------- */
   async function getIce() {
@@ -257,31 +442,37 @@
     els.remote.srcObject = null;
   }
 
-  async function onMatched({ id, initiator, country }) {
+  async function onMatched({ id, initiator, country, mode: matchMode }) {
     if (!active) return;
     teardownPeer();
     matchId = id;
     els.messages.innerHTML = '';
     els.nsfw.hidden = true;
     els.remote.classList.remove('blurred');
+    const kind = matchMode === 'text' ? 'text chatting' : 'chatting';
     if (country) {
-      const p = sys("You're now chatting with a random stranger from ");
+      const p = sys(`You're now ${kind} with a random stranger from `);
       const em = document.createElement('em');
       em.appendChild(flagImg(country));
       em.appendChild(document.createTextNode(countryName(country)));
       p.appendChild(em);
       p.appendChild(document.createTextNode('. Say hi!'));
     } else {
-      sys("You're now chatting with a random stranger. Say hi!");
+      sys(`You're now ${kind} with a random stranger. Say hi!`);
     }
     setMode('connected');
     showFlag(country);
     Snd.match();
+    if (matchMode === 'text' || chatMode === 'text' || !cam) return;
 
     const cfg = await getIce();
     if (matchId !== id) return;
     pc = new RTCPeerConnection(cfg);
-    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    const out = new MediaStream();
+    cam.getAudioTracks().forEach((t) => out.addTrack(t));
+    const v = Effects.outputTrack();
+    if (v) out.addTrack(v);
+    out.getTracks().forEach((t) => pc.addTrack(t, out));
 
     pc.ontrack = (e) => {
       if (els.remote.srcObject !== e.streams[0]) els.remote.srcObject = e.streams[0];
@@ -327,31 +518,28 @@
     }
   }
 
-  /* ---------------- actions ---------------- */
-  async function start() {
-    els.retryCam.hidden = true;
-    els.statusText.textContent = 'Waiting for camera…';
-    try {
-      facing = 'user';
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
-    } catch {
-      els.status.classList.add('idle');
-      els.statusText.textContent = 'Shexvdi needs your camera and microphone.';
-      els.retryCam.hidden = false;
-      sys('Allow camera and microphone access in your browser, then press "Allow camera".');
-      return;
-    }
-    els.local.srcObject = stream;
-    applyMirror();
+  /* ---------------- camera ---------------- */
+  async function openCamera() {
+    facing = 'user';
+    cam = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    Effects.setSource(cam);
+    refreshLocalPreview();
+    els.mic.classList.remove('off');
+    els.cam.classList.remove('off');
     navigator.mediaDevices.enumerateDevices?.().then((ds) => {
       els.flip.hidden = ds.filter((d) => d.kind === 'videoinput').length < 2;
     }).catch(() => {});
-    active = true;
-    newChat(true);
-    Guard.load();
+  }
+
+  function closeCamera() {
+    Effects.off();
+    Effects.setSource(null);
+    if (cam) { cam.getTracks().forEach((t) => t.stop()); cam = null; }
+    els.local.srcObject = null;
+    els.fxPanel.hidden = true;
   }
 
   function applyMirror() {
@@ -361,7 +549,7 @@
   }
 
   async function flipCamera() {
-    if (!stream) return;
+    if (!cam) return;
     const next = facing === 'user' ? 'environment' : 'user';
     let fresh;
     try {
@@ -370,14 +558,36 @@
       try { fresh = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next } }); } catch { return toast("Couldn't switch camera."); }
     }
     const newTrack = fresh.getVideoTracks()[0];
-    const old = stream.getVideoTracks()[0];
-    if (old) { newTrack.enabled = old.enabled; stream.removeTrack(old); old.stop(); }
-    stream.addTrack(newTrack);
-    const sender = pc?.getSenders().find((x) => x.track && x.track.kind === 'video') || pc?.getSenders().find((x) => !x.track);
-    if (sender) await sender.replaceTrack(newTrack).catch(() => {});
-    els.local.srcObject = stream;
+    const old = cam.getVideoTracks()[0];
+    if (old) { newTrack.enabled = old.enabled; cam.removeTrack(old); old.stop(); }
+    cam.addTrack(newTrack);
     facing = next;
-    applyMirror();
+    Effects.setSource(cam);
+    await swapOutgoingVideo();
+  }
+
+  /* ---------------- actions ---------------- */
+  async function start() {
+    els.retryCam.hidden = true;
+    els.useText.hidden = true;
+    renderModeSwitch();
+    if (chatMode === 'video') {
+      els.statusText.textContent = 'Waiting for camera…';
+      try {
+        await openCamera();
+      } catch {
+        els.status.hidden = false;
+        els.status.classList.add('idle');
+        els.statusText.textContent = 'Shexvdi needs your camera and microphone.';
+        els.retryCam.hidden = false;
+        els.useText.hidden = false;
+        sys('Allow camera and microphone access in your browser, or switch to text chat.');
+        return;
+      }
+      Guard.load();
+    }
+    active = true;
+    newChat(true);
   }
 
   function newChat(clear = true) {
@@ -385,7 +595,7 @@
     if (clear) els.messages.innerHTML = '';
     setMode('searching');
     connectSocket();
-    if (socket.connected) socket.emit('join', { adult: true, filter: els.filter.value });
+    if (socket.connected) socket.emit('join', { adult: true, ...prefs() });
   }
 
   function stopChat() {
@@ -411,9 +621,25 @@
     stopChat();
   }
 
-  function skip() {
-    if (!active || mode === 'ended') return newChat(true);
-    newChat(true);
+  function skip() { newChat(true); }
+
+  async function setChatMode(next) {
+    if (next === chatMode) return;
+    chatMode = next;
+    store.set('shexvdi.mode', next);
+    renderModeSwitch();
+    if (session.get('shexvdi.adult') !== '1') return; // pop-up still open; applies on enter
+    teardownPeer();
+    if (socket) socket.emit('stop');
+    if (next === 'text') {
+      closeCamera();
+      active = true;
+      newChat(true);
+    } else {
+      active = false;
+      els.messages.innerHTML = '';
+      await start();
+    }
   }
 
   function report() {
@@ -434,66 +660,12 @@
   }
 
   function toggleTrack(kind, btn) {
-    if (!stream) return;
-    const tracks = kind === 'audio' ? stream.getAudioTracks() : stream.getVideoTracks();
+    if (!cam) return;
+    const tracks = kind === 'audio' ? cam.getAudioTracks() : cam.getVideoTracks();
     const on = !tracks[0]?.enabled;
     tracks.forEach((t) => { t.enabled = on; });
     btn.classList.toggle('off', !on);
   }
-
-  /* ---------------- events ---------------- */
-  els.gateYes.addEventListener('click', () => {
-    session.set('shexvdi.adult', '1');
-    Snd.unlock();
-    els.gate.hidden = true;
-    start();
-  });
-  els.gateNo.addEventListener('click', () => {
-    els.gateMsg.hidden = false;
-    els.gateYes.disabled = true;
-    els.gateNo.disabled = true;
-  });
-  els.retryCam.addEventListener('click', start);
-  els.nocamSkip.addEventListener('click', skip);
-  els.flip.addEventListener('click', flipCamera);
-  els.mirror.addEventListener('click', () => {
-    if (facing !== 'user') return toast('Mirroring only applies to the front camera.');
-    mirrored = !mirrored;
-    store.set('shexvdi.mirror', mirrored ? '1' : '0');
-    applyMirror();
-  });
-  const syncSoundBtn = () => {
-    els.sound.classList.toggle('muted', Snd.muted);
-    els.sound.title = Snd.muted ? 'Sound off' : 'Sound on';
-  };
-  els.sound.addEventListener('click', () => { Snd.setMuted(!Snd.muted); Snd.unlock(); syncSoundBtn(); if (!Snd.muted) Snd.message(); });
-  syncSoundBtn();
-  const savedFilter = store.get('shexvdi.filter');
-  if (savedFilter && els.filter.has(savedFilter)) els.filter.value = savedFilter;
-  els.filter.onChange(() => {
-    store.set('shexvdi.filter', els.filter.value);
-    if (active && mode === 'searching') newChat(true);
-    else if (active && mode === 'connected') toast('Applies from your next chat.');
-  });
-  els.action.addEventListener('click', onAction);
-  els.report.addEventListener('click', report);
-  els.mic.addEventListener('click', () => toggleTrack('audio', els.mic));
-  els.cam.addEventListener('click', () => toggleTrack('video', els.cam));
-
-  els.form.addEventListener('submit', (e) => { e.preventDefault(); sendMsg(); });
-  els.input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); }
-  });
-  els.input.addEventListener('input', () => { if (mode === 'connected') socket.emit('typing'); });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && active) {
-      e.preventDefault();
-      if (!els.nocam.hidden && mode === 'connected') skip();
-      else onAction();
-    }
-  });
-  window.addEventListener('beforeunload', () => { if (socket) socket.emit('stop'); });
 
   /* ---------------- video watchers ---------------- */
   // 1) "Stranger has no camera": remote picture is (nearly) black for 5 seconds.
@@ -503,7 +675,7 @@
     const g = c.getContext('2d', { willReadFrequently: true });
     let dark = 0;
     setInterval(() => {
-      if (mode !== 'connected' || !els.status.hidden) { dark = 0; return; }
+      if (chatMode !== 'video' || mode !== 'connected' || !els.status.hidden) { dark = 0; return; }
       const v = els.remote;
       if (v.readyState < 2 || !v.videoWidth) { dark += 1; } else {
         try {
@@ -549,7 +721,10 @@
       } finally { loading = false; }
     }
     async function check() {
-      if (!model || busy || mode !== 'connected' || !els.status.hidden || !els.nocam.hidden) { if (mode !== 'connected') strikes = 0; return; }
+      if (!model || busy || chatMode !== 'video' || mode !== 'connected' || !els.status.hidden || !els.nocam.hidden) {
+        if (mode !== 'connected') strikes = 0;
+        return;
+      }
       const v = els.remote;
       if (v.readyState < 2 || !v.videoWidth) return;
       busy = true;
@@ -580,11 +755,125 @@
     return { load };
   })();
 
+  /* ---------------- install as app ---------------- */
+  let installPrompt = null;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt = e;
+    els.install.hidden = false;
+  });
+  window.addEventListener('appinstalled', () => { els.install.hidden = true; toast('Shexvdi installed — find it on your home screen.'); });
+  if (isIOS && !standalone) els.install.hidden = false;
+  els.install.addEventListener('click', async () => {
+    if (installPrompt) {
+      installPrompt.prompt();
+      await installPrompt.userChoice.catch(() => {});
+      installPrompt = null;
+      els.install.hidden = true;
+    } else if (isIOS) {
+      toast('To install: tap the Share button, then "Add to Home Screen".', 5000);
+    }
+  });
+
+  /* ---------------- events ---------------- */
+  function renderGateGender() {
+    els.gateGender.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.v === gender)));
+  }
+  els.gateGender.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (!b) return;
+    gender = b.dataset.v;
+    store.set('shexvdi.gender', gender);
+    renderGateGender();
+  });
+  const enter = (m) => {
+    session.set('shexvdi.adult', '1');
+    chatMode = m;
+    store.set('shexvdi.mode', m);
+    Snd.unlock();
+    els.gate.hidden = true;
+    start();
+  };
+  els.gateVideo.addEventListener('click', () => enter('video'));
+  els.gateText.addEventListener('click', () => enter('text'));
+  els.gateNo.addEventListener('click', () => {
+    els.gateMsg.hidden = false;
+    els.gateVideo.disabled = true;
+    els.gateText.disabled = true;
+    els.gateNo.disabled = true;
+  });
+
+  els.modeSwitch.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-mode]');
+    if (b) setChatMode(b.dataset.mode);
+  });
+  els.retryCam.addEventListener('click', start);
+  els.useText.addEventListener('click', () => setChatMode('text'));
+  els.nocamSkip.addEventListener('click', skip);
+  els.flip.addEventListener('click', flipCamera);
+  els.mirror.addEventListener('click', () => {
+    if (facing !== 'user') return toast('Mirroring only applies to the front camera.');
+    mirrored = !mirrored;
+    store.set('shexvdi.mirror', mirrored ? '1' : '0');
+    applyMirror();
+  });
+  els.fxBtn.addEventListener('click', (e) => { e.stopPropagation(); els.fxPanel.hidden = !els.fxPanel.hidden; });
+  document.addEventListener('click', (e) => { if (!els.fxPanel.contains(e.target) && !els.fxBtn.contains(e.target)) els.fxPanel.hidden = true; });
+  const applyFx = () => {
+    els.fxBtn.classList.toggle('active', els.fxSoft.checked || els.fxBlur.checked);
+    Effects.set({ soft: els.fxSoft.checked, blur: els.fxBlur.checked });
+  };
+  els.fxSoft.addEventListener('change', applyFx);
+  els.fxBlur.addEventListener('change', applyFx);
+
+  const syncSoundBtn = () => {
+    els.sound.classList.toggle('muted', Snd.muted);
+    els.sound.title = Snd.muted ? 'Sound off' : 'Sound on';
+  };
+  els.sound.addEventListener('click', () => { Snd.setMuted(!Snd.muted); Snd.unlock(); syncSoundBtn(); if (!Snd.muted) Snd.message(); });
+  syncSoundBtn();
+
+  const onFilterChange = () => {
+    store.set('shexvdi.filter', countryPick.value);
+    store.set('shexvdi.want', wantPick.value);
+    if (active && mode === 'searching') newChat(true);
+    else if (active && mode === 'connected') toast('Applies from your next chat.');
+  };
+  countryPick.onChange(onFilterChange);
+  wantPick.onChange(onFilterChange);
+
+  els.action.addEventListener('click', onAction);
+  els.report.addEventListener('click', report);
+  els.reportText.addEventListener('click', report);
+  els.mic.addEventListener('click', () => toggleTrack('audio', els.mic));
+  els.cam.addEventListener('click', () => toggleTrack('video', els.cam));
+
+  els.form.addEventListener('submit', (e) => { e.preventDefault(); sendMsg(); });
+  els.input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); }
+  });
+  els.input.addEventListener('input', () => { if (mode === 'connected') socket.emit('typing'); });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && active) {
+      e.preventDefault();
+      if (!els.nocam.hidden && mode === 'connected') skip();
+      else onAction();
+    }
+  });
+  window.addEventListener('beforeunload', () => { if (socket) socket.emit('stop'); });
+
+  /* ---------------- boot ---------------- */
+  renderGateGender();
+  renderModeSwitch();
   setMode('ended');
   els.action.disabled = true;
   els.status.classList.add('idle');
   els.statusText.textContent = 'Welcome to Shexvdi';
   connectSocket(); // live online counter
   if (session.get('shexvdi.adult') === '1') { els.gate.hidden = true; start(); }
-  else els.gateYes.focus();
+  else els.gateVideo.focus();
 })();
