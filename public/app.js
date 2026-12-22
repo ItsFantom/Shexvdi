@@ -12,10 +12,6 @@
     mic: $('btn-mic'), cam: $('btn-cam'), action: $('btn-next'), actionLabel: $('action-label'),
     report: $('btn-report'), reportText: $('btn-report-text'), ice: $('btn-ice'), reacts: $('reacts'),
     floatLog: $('float-log'), floatStranger: $('float-stranger'), floatYou: $('float-you'),
-    plusBtn: $('btn-plus'), plusLabel: $('plus-label'), plus: $('plus'), plusClose: $('plus-close'), plusActive: $('plus-active'),
-    plusUntil: $('plus-until'), plusCode: $('plus-code'), plusCopy: $('plus-copy'), plusPasses: $('plus-passes'),
-    plusSoon: $('plus-soon'), plusPayNote: $('plus-pay-note'), plusBuyTitle: $('plus-buy-title'), plusMsg: $('plus-msg'),
-    plusRedeemForm: $('plus-redeem-form'), plusRedeemInput: $('plus-redeem-input'), partnerPlus: $('partner-plus'),
     messages: $('messages'), typing: $('typing'), form: $('chat-form'), input: $('chat-input'), send: $('send'), toast: $('toast'),
   };
 
@@ -44,9 +40,6 @@
   let typingTimer = null;
   let facing = 'user';
   let mirrored = store.get('shexvdi.mirror') !== '0';
-  let plusCode = store.get('shexvdi.plus') || '';
-  let plusUntil = 0;
-  const isPlus = () => plusUntil > Date.now();
   const Snd = window.ShexSounds;
 
   /* ---------------- small helpers ---------------- */
@@ -93,7 +86,7 @@
   const sys = (text) => line('sys', null, text);
 
   /* ---------------- dropdown with real images ---------------- */
-  const Picker = (root, guard = () => true) => {
+  const Picker = (root) => {
     const btn = root.querySelector('.picker-btn');
     const cur = root.querySelector('.picker-cur');
     const menu = root.querySelector('.picker-menu');
@@ -113,10 +106,7 @@
       const o = opts.get(value);
       cur.innerHTML = '';
       if (o) cur.appendChild(content(o));
-      menu.querySelectorAll('li').forEach((li) => {
-        li.setAttribute('aria-selected', li.dataset.value === value);
-        li.classList.toggle('locked', !guard(li.dataset.value, true));
-      });
+      menu.querySelectorAll('li').forEach((li) => li.setAttribute('aria-selected', li.dataset.value === value));
     }
     function close() { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
     btn.addEventListener('click', (e) => {
@@ -141,7 +131,6 @@
         li.addEventListener('click', () => {
           close();
           if (v === value) return;
-          if (!guard(v, false)) return;
           value = v;
           render();
           listeners.forEach((f) => f());
@@ -151,21 +140,13 @@
         render();
       },
       onChange: (f) => listeners.push(f),
-      refresh: render,
     };
   };
 
-  // Non-"any" filter choices are Plus perks: show a lock and open the Plus window instead.
-  const plusGuard = (v, quiet) => {
-    if (v === 'any' || isPlus()) return true;
-    if (!quiet) openPlus('filter');
-    return false;
-  };
-
-  const countryPick = Picker($('filter'), plusGuard);
+  const countryPick = Picker($('filter'));
   countryPick.add('any', 'Anyone', globeIcon);
   countryPick.add('GE', 'Georgia only', () => flagImg('GE'));
-  const wantPick = Picker($('want'), plusGuard);
+  const wantPick = Picker($('want'));
   wantPick.add('any', 'Everyone', everyoneIcon);
   wantPick.add('f', 'Women', femaleIcon);
   wantPick.add('m', 'Men', maleIcon);
@@ -176,7 +157,7 @@
     if (w && wantPick.has(w)) wantPick.value = w;
   }
 
-  const prefs = () => ({ filter: countryPick.value, want: wantPick.value, gender, mode: chatMode, plusCode });
+  const prefs = () => ({ filter: countryPick.value, want: wantPick.value, gender, mode: chatMode });
 
   /* ---------------- UI state ---------------- */
   function hideCovers() {
@@ -289,7 +270,6 @@
       ? 'Inappropriate content was hidden and reported. Finding someone new.'
       : 'Thanks — report sent. Finding someone new.'));
     socket.on('error-msg', (m) => toast(m));
-    socket.on('plus-status', ({ active, until }) => setPlus(active ? until : 0));
     socket.on('banned', ({ until }) => {
       const when = new Date(until).toLocaleString();
       active = false;
@@ -478,8 +458,7 @@
     els.remote.srcObject = null;
   }
 
-  async function onMatched({ id, initiator, country, mode: matchMode, plus: partnerIsPlus }) {
-    els.partnerPlus.hidden = !partnerIsPlus;
+  async function onMatched({ id, initiator, country, mode: matchMode }) {
     if (!active) return;
     teardownPeer();
     matchId = id;
@@ -827,144 +806,6 @@
     return { load };
   })();
 
-  /* ---------------- Shexvdi Plus ---------------- */
-  let passes = null;
-  const fmtDate = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  const daysLeft = (t) => Math.max(1, Math.ceil((t - Date.now()) / 864e5));
-
-  function setPlus(until) {
-    plusUntil = until || 0;
-    const on = isPlus();
-    els.plusBtn.classList.toggle('on', on);
-    els.plusLabel.textContent = on ? `Plus · ${daysLeft(plusUntil)}d` : 'Get Plus';
-    els.plusActive.hidden = !on;
-    if (on) {
-      els.plusUntil.textContent = fmtDate(plusUntil);
-      els.plusCode.textContent = plusCode;
-      els.plusBuyTitle.textContent = 'Add more time';
-    } else {
-      els.plusBuyTitle.textContent = 'Choose a pass — pay once, no subscription';
-      let changed = false;
-      if (countryPick.value !== 'any') { countryPick.value = 'any'; changed = true; }
-      if (wantPick.value !== 'any') { wantPick.value = 'any'; changed = true; }
-      if (changed) { store.set('shexvdi.filter', 'any'); store.set('shexvdi.want', 'any'); }
-    }
-    countryPick.refresh();
-    wantPick.refresh();
-  }
-
-  function plusMsg(text, ok = false) {
-    els.plusMsg.hidden = !text;
-    els.plusMsg.textContent = text || '';
-    els.plusMsg.classList.toggle('ok', ok);
-  }
-
-  async function loadPasses() {
-    if (passes) return passes;
-    try { passes = await (await fetch('/api/plus/passes')).json(); } catch { passes = { payments: false, passes: [] }; }
-    els.plusPasses.innerHTML = '';
-    const names = { day: '1 day', week: '7 days', month: '30 days' };
-    for (const p of passes.passes) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `pass${p.id === 'week' ? ' best' : ''}`;
-      b.disabled = !passes.payments;
-      const perDay = p.days > 1 ? `<small>${(p.price / p.days).toFixed(2)} ₾ / day</small>` : '<small>try it out</small>';
-      b.innerHTML = `${p.id === 'week' ? '<span class="pop">Popular</span>' : ''}<strong>${names[p.id] || `${p.days} days`}</strong><span class="price">${p.price} ₾</span>${perDay}`;
-      b.addEventListener('click', () => buy(p.id, b));
-      els.plusPasses.appendChild(b);
-    }
-    els.plusSoon.hidden = passes.payments;
-    els.plusPayNote.hidden = !passes.payments;
-    return passes;
-  }
-
-  function openPlus(reason) {
-    plusMsg(reason === 'filter' && !isPlus() ? 'Choosing who you meet is a Plus feature.' : '');
-    els.plus.hidden = false;
-    loadPasses();
-  }
-  function closePlus() { els.plus.hidden = true; }
-
-  async function buy(passId, btn) {
-    btn.disabled = true;
-    plusMsg('Opening secure payment…', true);
-    try {
-      const r = await fetch('/api/plus/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pass: passId, code: plusCode }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j.url) throw new Error(j.error || 'failed');
-      store.set('shexvdi.pendingOrder', j.order);
-      location.href = j.url;
-    } catch (e) {
-      btn.disabled = false;
-      plusMsg(e.message === 'payments-not-ready' ? 'Payments are coming very soon.' : "Couldn't open payment. Please try again.");
-    }
-  }
-
-  async function activateCode(code) {
-    const r = await fetch('/api/plus/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
-    const j = await r.json().catch(() => ({}));
-    if (j.active) {
-      plusCode = j.code;
-      store.set('shexvdi.plus', plusCode);
-      setPlus(j.until);
-      if (socket && socket.connected && active && mode === 'searching') socket.emit('next', { ...prefs() });
-      return true;
-    }
-    return false;
-  }
-
-  // Returning from Keepz: confirm the payment, then switch Plus on.
-  async function handlePaymentReturn() {
-    const q = new URLSearchParams(location.search);
-    const state = q.get('plus');
-    const order = q.get('order') || store.get('shexvdi.pendingOrder');
-    if (!state || !order) return;
-    history.replaceState(null, '', location.pathname);
-    openPlus();
-    if (state === 'failed') { plusMsg("The payment didn't go through. You weren't charged — try again."); return; }
-    plusMsg('Confirming your payment…', true);
-    for (let i = 0; i < 45; i++) {
-      try {
-        const j = await (await fetch(`/api/plus/order/${encodeURIComponent(order)}`)).json();
-        if (j.status === 'paid') {
-          plusCode = j.code;
-          store.set('shexvdi.plus', plusCode);
-          store.set('shexvdi.pendingOrder', '');
-          setPlus(j.until);
-          plusMsg('🎉 Plus is on! Save your code to use Plus on your other devices.', true);
-          Snd.match();
-          return;
-        }
-        if (j.status === 'failed') { plusMsg("The payment didn't go through. You weren't charged — try again."); return; }
-      } catch { /* retry */ }
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-    plusMsg("We haven't received the payment confirmation yet. If you paid, Plus will switch on automatically — refresh in a minute.");
-  }
-
-  els.plusBtn.addEventListener('click', () => openPlus());
-  els.plusClose.addEventListener('click', closePlus);
-  els.plus.addEventListener('click', (e) => { if (e.target === els.plus) closePlus(); });
-  els.plusCopy.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(plusCode); toast('Plus code copied.'); } catch { toast(plusCode, 5000); }
-  });
-  els.plusRedeemForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const code = els.plusRedeemInput.value.trim();
-    if (!code) return;
-    plusMsg('Checking…', true);
-    if (await activateCode(code)) { plusMsg('✦ Plus is on!', true); els.plusRedeemInput.value = ''; }
-    else plusMsg("That code isn't valid or has run out.");
-  });
-  if (plusCode) activateCode(plusCode).then((ok) => { if (!ok) setPlus(0); }).catch(() => setPlus(0));
-  else setPlus(0);
-  handlePaymentReturn();
-
   /* ---------------- install as app ---------------- */
   let installPrompt = null;
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1073,7 +914,6 @@
   els.input.addEventListener('input', () => { if (mode === 'connected') socket.emit('typing'); });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !els.plus.hidden) { closePlus(); return; }
     if (e.key === 'Escape' && active) {
       e.preventDefault();
       if (!els.nocam.hidden && mode === 'connected') skip();

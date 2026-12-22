@@ -69,7 +69,6 @@
             <ul class="picker-menu" role="listbox" hidden></ul>
           </div>
         </div>
-        <button id="btn-plus" class="plus-btn" title="Shexvdi Plus"><span class="spark">✦</span> <span id="plus-label">Get Plus</span></button>
         <button id="btn-install" class="iconbtn install" title="Install Shexvdi app" aria-label="Install app" hidden>
           <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
         </button>
@@ -103,7 +102,7 @@
             <small>Finding someone new…</small>
           </div>
           <div class="float-layer" id="float-stranger"></div>
-          <span class="vlabel"><span id="flag" class="flag" hidden></span>Stranger<span id="partner-plus" class="plus-tag" hidden>✦ Plus</span></span>
+          <span class="vlabel"><span id="flag" class="flag" hidden></span>Stranger</span>
           <button id="btn-report" class="vbtn report" title="Report this person" disabled>
             <svg viewBox="0 0 24 24"><path d="M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"/></svg> Report
           </button>
@@ -199,46 +198,6 @@
       </div>
       <button id="gate-no" class="linkbtn">I'm under 18</button>
       <p id="gate-msg" class="gate-msg" hidden>Sorry, Shexvdi is only for adults. Please come back when you're 18.</p>
-    </div>
-  </div>
-
-  <!-- ============ PLUS ============ -->
-  <div id="plus" class="gate plus-modal" role="dialog" aria-modal="true" aria-labelledby="plus-title" hidden>
-    <div class="gate-card plus-card">
-      <button id="plus-close" class="plus-x" aria-label="Close">×</button>
-      <div class="plus-badge">✦</div>
-      <h2 id="plus-title">Shexvdi Plus</h2>
-
-      <div id="plus-active" hidden>
-        <p class="plus-on">Plus is on until <strong id="plus-until"></strong></p>
-        <div class="plus-code-box">
-          <span>Your Plus code</span>
-          <code id="plus-code"></code>
-          <button id="plus-copy" class="linkbtn" type="button">Copy</button>
-        </div>
-        <p class="small">Enter this code on your phone or another browser to use Plus there too. Keep it private.</p>
-      </div>
-
-      <ul class="plus-perks">
-        <li><span class="gicon f"><svg viewBox="0 0 24 24"><path d="M12 4c2.76 0 5 2.24 5 5s-2.24 5-5 5-5-2.24-5-5 2.24-5 5-5zm0-2C8.13 2 5 5.13 5 9c0 3.52 2.61 6.43 6 6.92V18H9v2h2v2h2v-2h2v-2h-2v-2.08c3.39-.49 6-3.4 6-6.92 0-3.87-3.13-7-7-7z"/></svg></span>Meet only women or only men</li>
-        <li><img class="flag-img" src="/flags/ge.svg" alt="" />Georgia only — or your own country</li>
-        <li><span class="perk-ic">✦</span>Plus badge next to your name</li>
-        <li><span class="perk-ic">🚫</span>Never any ads</li>
-      </ul>
-
-      <p id="plus-buy-title" class="plus-sub">Choose a pass — pay once, no subscription</p>
-      <div id="plus-passes" class="plus-passes"></div>
-      <p id="plus-pay-note" class="small">Secure payment by <strong>Keepz</strong>: card, Apple Pay, Google Pay or your bank app.</p>
-      <p id="plus-soon" class="plus-soon" hidden>Online payments are coming very soon. Already have a code? Enter it below.</p>
-
-      <details class="plus-redeem">
-        <summary>Have a Plus code?</summary>
-        <form id="plus-redeem-form">
-          <input id="plus-redeem-input" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" maxlength="19" />
-          <button class="pillbtn">Activate</button>
-        </form>
-      </details>
-      <p id="plus-msg" class="gate-msg" hidden></p>
     </div>
   </div>
 
