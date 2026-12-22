@@ -78,11 +78,9 @@ const socketsPerIp = new Map(); // ip -> count
 
 const now = () => Date.now();
 
-// Recent moderation activity for the admin panel (newest first, last 300).
-const events = [];
+// Moderation activity for the admin panel (saved in the database when one is connected).
 function logEvent(type, data = {}) {
-  events.unshift({ t: now(), type, ...data });
-  if (events.length > 300) events.length = 300;
+  store.addEvent({ t: now(), type, ...data });
 }
 
 function clientIp(socket) {
@@ -194,12 +192,12 @@ async function fileReport(socket, kind) {
   tryMatch(socket);
   if (target === ip) return;
 
-  const count = await store.addReport(target, ip);
+  const count = await store.addReport(target, ip, kind);
   console.log(`[report:${kind}] ${target} now has ${count} report(s)`);
   store.incr(kind === 'auto' ? 'auto_flags' : 'reports');
   logEvent(kind === 'auto' ? 'auto-flag' : 'report', { ip: target, country: partner.data.country, by: ip, count });
   if (count >= REPORTS_TO_BAN) {
-    const until = await store.setBan(target, BAN_HOURS * 3600e3);
+    const until = await store.setBan(target, BAN_HOURS * 3600e3, `auto: ${count} reports`);
     store.incr('bans');
     logEvent('ban', { ip: target, country: partner.data.country, until, detail: `auto: ${count} reports` });
     for (const s of io.sockets.sockets.values()) {
@@ -345,7 +343,7 @@ io.on('connection', (socket) => {
 });
 
 // Admin panel at /admin (same service, password = ADMIN_KEY).
-require('./admin')(app, io, { partners, waiting, events, logEvent, removeFromQueue, unpair, mutedUntil });
+require('./admin')(app, io, { partners, waiting, logEvent, removeFromQueue, unpair, mutedUntil });
 
 // Broadcast online count.
 setInterval(() => io.emit('online', io.engine.clientsCount), 5000);
@@ -359,3 +357,14 @@ setInterval(() => {
 }, 10 * 60e3);
 
 server.listen(PORT, () => console.log(`Shexvdi listening on :${PORT}`));
+
+// Render sends SIGTERM before a deploy/restart: save anything still waiting to be written.
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.once(sig, async () => {
+    console.log(`[server] ${sig} — saving and shutting down`);
+    const timer = setTimeout(() => process.exit(0), 8000);
+    try { await store.close(); } catch { /* ignore */ }
+    clearTimeout(timer);
+    process.exit(0);
+  });
+}

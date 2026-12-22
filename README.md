@@ -40,3 +40,11 @@ Bans and the matching queue live in memory, so run a single instance (a restart 
 `/admin` — log in with `ADMIN_KEY`. Overview (live counts, 7-day visitors/chats, countries, today's safety numbers),
 Live (everyone online, kick/ban), Activity (reports, nudity flags, blocked spam with the text, bans), Bans (list, unban,
 manual ban), Announcement (banner on the site). Daily stats are saved in Key Value; the activity feed is in memory.
+
+## Database (PostgreSQL)
+Set `DATABASE_URL` to any PostgreSQL connection string. Everything goes into its own `shexvdi` schema
+(tables: bans, reports, events, daily_stats, daily_visitors, settings), so it can share a database with
+another app. Uses at most `DB_POOL_MAX` connections (default 2); stats/activity are batched every 15s;
+activity kept `EVENTS_KEEP_DAYS` (default 90), reports 7 days, visitor hashes 45 days. `DB_SSL=true|false`
+forces SSL on/off (default: try SSL, then plain). Old Key Value bans are copied in on first start.
+Without `DATABASE_URL` it falls back to Key Value (`REDIS_URL`), then memory.

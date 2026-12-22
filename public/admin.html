@@ -79,12 +79,13 @@
       <section id="tab-activity" class="ad-tab" hidden>
         <div class="ad-box">
           <div class="ad-box-head"><h3>Reports, auto-flags, spam &amp; bans</h3>
+            <form id="ip-search" class="ad-ipsearch"><input id="ip-q" class="ad-input sm" placeholder="Look up an IP…" /></form>
             <div class="ad-chips" id="act-filter">
               <button data-f="all" aria-selected="true">All</button><button data-f="report">Reports</button><button data-f="auto-flag">Nudity flags</button><button data-f="spam">Spam</button><button data-f="ban">Bans</button>
             </div>
           </div>
           <ul id="events" class="ad-feed"></ul>
-          <p class="ad-note">Activity is kept in memory and resets when the server restarts. Daily totals on the Overview are saved.</p>
+          <p class="ad-note" id="act-note">Click any IP to see everything it has done.</p>
         </div>
       </section>
 
@@ -93,7 +94,7 @@
         <div class="ad-grid2 wide-left">
           <div class="ad-box">
             <div class="ad-box-head"><h3>Active bans</h3></div>
-            <div class="ad-table-wrap"><table class="ad-table"><thead><tr><th>IP</th><th>Banned until</th><th>Time left</th><th></th></tr></thead><tbody id="bans"></tbody></table></div>
+            <div class="ad-table-wrap"><table class="ad-table"><thead><tr><th>IP</th><th>Reason</th><th>Banned until</th><th>Time left</th><th></th></tr></thead><tbody id="bans"></tbody></table></div>
           </div>
           <form id="ban-form" class="ad-box ad-form">
             <div class="ad-box-head"><h3>Ban an IP</h3></div>
@@ -121,6 +122,17 @@
         </form>
       </section>
     </main>
+  </div>
+
+  <!-- IP history drawer -->
+  <div id="ipd" class="ad-drawer" hidden>
+    <div class="ad-drawer-card">
+      <div class="ad-box-head"><h3>IP <span id="ipd-ip" class="ad-mono"></span></h3><button id="ipd-x" class="ad-btn ghost xs">Close</button></div>
+      <div id="ipd-status" class="ad-ipd-status"></div>
+      <div class="ad-row" id="ipd-actions"></div>
+      <h4 class="ad-h4">History</h4>
+      <ul id="ipd-events" class="ad-feed"></ul>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status"></div>

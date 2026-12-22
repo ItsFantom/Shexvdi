@@ -27,6 +27,15 @@
   const when = (t) => new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const fmtDur = (secs) => (secs < 60 ? `${Math.round(secs)}s` : `${Math.floor(secs / 60)}m ${Math.round(secs % 60)}s`);
 
+  // An IP shown as a link that opens its history.
+  function ipLink(ip) {
+    const a = el('button', 'ad-iplink ad-mono', ip);
+    a.type = 'button';
+    a.title = 'Show history for this IP';
+    a.onclick = (e) => { e.stopPropagation(); openIp(ip); };
+    return a;
+  }
+
   function toast(text) {
     const t = $('toast');
     t.textContent = text;
@@ -139,7 +148,12 @@
       card('Spam blocked', today.spam_blocked || 0),
       card('Bans', today.bans || 0, null, today.bans ? 'warn' : ''),
     );
-    $('sys').textContent = `Server up ${ago(Date.now() - o.uptime * 1000)} · bans & stats ${o.kv ? 'saved in Key Value' : 'in memory only (Key Value not connected)'}${o.announcement ? ` · banner live: “${o.announcement.text}”` : ''}`;
+    const where = o.backend === 'postgres' ? `saved in the database${o.dbBytes != null ? ` (${(o.dbBytes / 1048576).toFixed(1)} MB used)` : ''}`
+      : o.backend === 'keyvalue' ? 'saved in Key Value (no database connected)' : 'in memory only — lost on restart';
+    $('sys').textContent = `Server up ${ago(Date.now() - o.uptime * 1000)} · bans, reports & stats ${where}${o.announcement ? ` · banner live: “${o.announcement.text}”` : ''}`;
+    $('act-note').textContent = o.backend === 'postgres'
+      ? 'History is saved in the database for 90 days. Click any IP to see everything it has done.'
+      : 'History resets when the server restarts (no database connected). Click any IP to see its history.';
     $('c-live').textContent = o.online;
   }
 
@@ -160,7 +174,7 @@
       const tr = el('tr');
       const st = el('td'); st.append(el('span', `ad-pill ${u.state}`, u.state)); if (u.muted) st.append(el('span', 'ad-pill muted', 'muted'));
       const co = el('td'); const cn = el('span', 'ad-cname'); cn.append(flag(u.country), document.createTextNode(cname(u.country))); co.append(cn);
-      const ipTd = el('td', 'ad-mono', u.ip);
+      const ipTd = el('td'); ipTd.append(ipLink(u.ip));
       const mode = el('td', null, u.state === 'landing' ? '—' : u.mode);
       const who = el('td', null, u.state === 'landing' ? '—' : `${GENDER[u.gender] || '—'} → ${WANT[u.want] || 'anyone'}${u.filter && u.filter !== 'any' ? ` · ${u.filter} only` : ''}`);
       const dur = el('td', 'ad-mono', ago(u.since));
@@ -186,10 +200,8 @@
     ban: ['Banned', 'danger'], unban: ['Unbanned', 'ok'], kick: ['Kicked', ''],
   };
   const SPAM = { link: 'link', phone: 'phone number', contact: 'contact / social handle', ad: 'copy-pasted ad' };
-  function renderEvents() {
-    const ul = $('events');
+  function renderEventList(ul, list) {
     ul.innerHTML = '';
-    const list = events.filter((e) => evFilter === 'all' || e.type === evFilter || (evFilter === 'ban' && e.type === 'unban'));
     if (!list.length) ul.append(el('li', 'ad-empty', 'Nothing yet — that\'s good news.'));
     for (const e of list.slice(0, 150)) {
       const li = el('li', 'ad-ev');
@@ -198,7 +210,7 @@
       head.append(el('span', `ad-pill ${tone}`, label));
       const who = el('span', 'ad-cname');
       if (e.country !== undefined) who.append(flag(e.country));
-      who.append(el('span', 'ad-mono', e.ip || ''));
+      if (e.ip) who.append(ipLink(e.ip));
       head.append(who, el('span', 'ad-ev-time', `${ago(e.t)} ago`));
       li.append(head);
       let detail = '';
@@ -216,20 +228,62 @@
       ul.append(li);
     }
   }
+  function renderEvents() { renderEventList($('events'), events); }
   $('act-filter').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-f]');
     if (!b) return;
     evFilter = b.dataset.f;
     $('act-filter').querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
-    renderEvents();
+    refreshAll();
   });
+  $('ip-search').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ip = $('ip-q').value.trim();
+    if (/^[0-9a-f:.]+$/i.test(ip)) openIp(ip); else toast('Type an IP address.');
+  });
+
+  /* ---------- IP history drawer ---------- */
+  async function openIp(ip) {
+    $('ipd').hidden = false;
+    $('ipd-ip').textContent = ip;
+    $('ipd-status').textContent = 'Loading…';
+    $('ipd-events').innerHTML = '';
+    $('ipd-actions').innerHTML = '';
+    try {
+      const d = await api(`/api/admin/ip/${encodeURIComponent(ip)}`);
+      const st = $('ipd-status');
+      st.innerHTML = '';
+      const counts = {};
+      d.events.forEach((e) => { counts[e.type] = (counts[e.type] || 0) + 1; });
+      st.append(
+        el('span', `ad-pill ${d.bannedUntil ? 'danger' : 'ok'}`, d.bannedUntil ? `Banned until ${when(d.bannedUntil)}` : 'Not banned'),
+        el('span', 'ad-pill', d.online.length ? `Online now (${d.online.length})` : 'Not online'),
+        el('span', 'ad-pill', `${counts.report || 0} reports · ${counts['auto-flag'] || 0} nudity flags · ${counts.spam || 0} spam · ${counts.ban || 0} bans`),
+      );
+      const act = $('ipd-actions');
+      if (d.bannedUntil) {
+        const un = el('button', 'ad-btn ghost sm', 'Unban');
+        un.onclick = async () => { await api('/api/admin/unban', { ip }); toast(`${ip} unbanned.`); openIp(ip); refreshAll(); };
+        act.append(un);
+      } else {
+        for (const [h, label] of [[24, 'Ban 1 day'], [168, 'Ban 7 days'], [720, 'Ban 30 days']]) {
+          const b = el('button', 'ad-btn danger sm', label);
+          b.onclick = async () => { await banIp(ip, h); openIp(ip); };
+          act.append(b);
+        }
+      }
+      renderEventList($('ipd-events'), d.events);
+    } catch { $('ipd-status').textContent = "Couldn't load this IP."; }
+  }
+  $('ipd-x').addEventListener('click', () => { $('ipd').hidden = true; });
+  $('ipd').addEventListener('click', (e) => { if (e.target === $('ipd')) $('ipd').hidden = true; });
 
   /* ---------- bans ---------- */
   function renderBans(bans) {
     $('c-bans').textContent = bans.length;
     const tb = $('bans');
     tb.innerHTML = '';
-    if (!bans.length) { const tr = el('tr'); const td = el('td', 'ad-empty', 'No active bans'); td.colSpan = 4; tr.append(td); tb.append(tr); return; }
+    if (!bans.length) { const tr = el('tr'); const td = el('td', 'ad-empty', 'No active bans'); td.colSpan = 5; tr.append(td); tb.append(tr); return; }
     for (const b of bans.slice().reverse()) {
       const tr = el('tr');
       const act = el('td', 'ad-actions');
@@ -241,7 +295,8 @@
         refreshAll();
       };
       act.append(un);
-      tr.append(el('td', 'ad-mono', b.ip), el('td', null, when(b.until)), el('td', 'ad-mono', left(b.until)), act);
+      const ipTd = el('td'); ipTd.append(ipLink(b.ip));
+      tr.append(ipTd, el('td', 'ad-reason', b.reason || '—'), el('td', null, when(b.until)), el('td', 'ad-mono', left(b.until)), act);
       tb.append(tr);
     }
   }
@@ -287,7 +342,7 @@
     busy = true;
     try {
       const [o, u, ev, b] = await Promise.all([
-        api('/api/admin/overview'), api('/api/admin/users'), api('/api/admin/events'), api('/api/admin/bans'),
+        api('/api/admin/overview'), api('/api/admin/users'), api(`/api/admin/events${evFilter === 'all' ? '' : `?type=${encodeURIComponent(evFilter)}`}`), api('/api/admin/bans'),
       ]);
       renderOverview(o);
       users = u.users;

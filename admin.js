@@ -71,6 +71,7 @@ module.exports = function mountAdmin(app, io, ctx) {
   });
 
   const sockets = () => [...io.sockets.sockets.values()];
+  const validIp = (ip) => typeof ip === 'string' && ip.length <= 64 && /^[0-9a-f:.]+$/i.test(ip);
   const stateOf = (s) => (ctx.partners.has(s.id) ? 'chatting' : ctx.waiting.includes(s) ? 'waiting' : s.data.agreed ? 'idle' : 'landing');
 
   r.get('/api/admin/overview', async (_req, res) => {
@@ -99,6 +100,8 @@ module.exports = function mountAdmin(app, io, ctx) {
       countries: Object.entries(countries).sort((x, y) => y[1] - x[1]).slice(0, 12),
       week,
       kv: store.usingKv(),
+      backend: store.backend(),
+      dbBytes: await store.size().catch(() => null),
       uptime: Math.round(process.uptime()),
       announcement: await store.getAnnouncement(),
     });
@@ -127,7 +130,20 @@ module.exports = function mountAdmin(app, io, ctx) {
     res.json({ users: list.slice(0, 500), total: list.length });
   });
 
-  r.get('/api/admin/events', (_req, res) => res.json({ events: ctx.events.slice(0, 200) }));
+  r.get('/api/admin/events', async (req, res) => {
+    const type = ['report', 'auto-flag', 'spam', 'ban', 'mute', 'kick'].includes(req.query.type) ? req.query.type : undefined;
+    const ip = validIp(req.query.ip) ? req.query.ip : undefined;
+    try { res.json({ events: await store.listEvents({ type, ip, limit: 200 }) }); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // Everything known about one IP: ban status, who's online from it, and its history.
+  r.get('/api/admin/ip/:ip', async (req, res) => {
+    const ip = req.params.ip;
+    if (!validIp(ip)) return res.status(400).json({ error: 'bad-ip' });
+    const [ban, events] = await Promise.all([store.getBan(ip), store.listEvents({ ip, limit: 300 })]);
+    const online = sockets().filter((s) => s.data.ip === ip).map((s) => ({ id: s.id, state: stateOf(s), country: s.data.country }));
+    res.json({ ip, bannedUntil: ban || null, online, events });
+  });
 
   r.get('/api/admin/bans', async (_req, res) => res.json({ bans: await store.listBans() }));
 
@@ -144,13 +160,12 @@ module.exports = function mountAdmin(app, io, ctx) {
     return n;
   }
 
-  const validIp = (ip) => typeof ip === 'string' && ip.length <= 64 && /^[0-9a-f:.]+$/i.test(ip);
 
   r.post('/api/admin/ban', async (req, res) => {
     const { ip, hours, reason } = req.body || {};
     if (!validIp(ip)) return res.status(400).json({ error: 'bad-ip' });
     const h = Math.min(24 * 365, Math.max(1, Number(hours) || 24));
-    const until = await store.setBan(ip, h * 3600e3);
+    const until = await store.setBan(ip, h * 3600e3, `admin: ${String(reason || '').slice(0, 80) || `${h}h`}`);
     const kicked = kickIp(ip, until);
     store.incr('bans');
     ctx.logEvent('ban', { ip, until, detail: `admin: ${String(reason || '').slice(0, 80) || `${h}h`}` });

@@ -1,6 +1,8 @@
 'use strict';
-// Bans and reports. Saved in Render Key Value (Redis) when REDIS_URL is set, so they survive
-// restarts and deploys; kept in memory as a fallback (and as a fast cache).
+// Storage for bans, reports, activity history, daily stats and the announcement.
+//  1. PostgreSQL when DATABASE_URL is set (see db.js) — the main store.
+//  2. Otherwise Render Key Value (REDIS_URL), otherwise memory only.
+// When the database is connected, bans still in Key Value are copied into it once.
 
 const DAY = 24 * 3600e3;
 let redis = null;
@@ -169,7 +171,68 @@ async function setAnnouncement(a) {
   }
 }
 
+const memEvents = []; // fallback activity list (newest first)
+function kvAddEvent(e) { memEvents.unshift(e); if (memEvents.length > 300) memEvents.length = 300; }
+async function kvListEvents({ type, ip, limit = 200 } = {}) {
+  return memEvents.filter((e) => (!type || e.type === type || (type === 'ban' && e.type === 'unban')) && (!ip || e.ip === ip)).slice(0, limit);
+}
+
+const fallback = {
+  kind: 'memory',
+  getBan, setBan: (ip, ms) => setBan(ip, ms), addReport: (t, r) => addReport(t, r), listBans, unban, incr, seen, getStats,
+  getAnnouncement, setAnnouncement, addEvent: kvAddEvent, listEvents: kvListEvents, size: async () => null,
+};
+
+/* ---------- PostgreSQL, when configured ---------- */
+let db = null;
+const ready = (async () => {
+  if (!process.env.DATABASE_URL) {
+    console.log('[db] DATABASE_URL not set — using', process.env.REDIS_URL ? 'Key Value' : 'memory');
+    return;
+  }
+  for (let attempt = 1; attempt <= 5 && !db; attempt++) {
+    try {
+      db = await require('./db').open(process.env.DATABASE_URL);
+      console.log(`[db] connected to PostgreSQL${db.ssl ? ' (SSL)' : ''} — bans, reports, activity and stats are saved in the database`);
+    } catch (e) {
+      console.warn(`[db] connection failed (try ${attempt}/5): ${e.message}`);
+      await new Promise((r) => setTimeout(r, attempt * 3000));
+    }
+  }
+  if (!db) { console.warn('[db] giving up — falling back to', process.env.REDIS_URL ? 'Key Value' : 'memory'); return; }
+  // One-time move of bans that were saved in Key Value before the database existed.
+  try {
+    if (redis) await new Promise((r) => (online() ? r() : redis.once('ready', r) && setTimeout(r, 5000)));
+    if (online()) {
+      const old = await listBans();
+      let moved = 0;
+      for (const b of old) {
+        if (!(await db.getBan(b.ip)) && b.until > Date.now()) { await db.setBan(b.ip, b.until - Date.now(), 'moved from Key Value'); moved += 1; }
+      }
+      const a = await getAnnouncement();
+      if (a && !(await db.getAnnouncement())) await db.setAnnouncement(a);
+      if (moved) console.log(`[db] moved ${moved} ban(s) from Key Value into the database`);
+    }
+  } catch (e) { console.warn('[db] moving old bans:', e.message); }
+})();
+
+const use = () => db || fallback;
 module.exports = {
-  getBan, setBan, addReport, listBans, unban, incr, seen, getStats, getAnnouncement, setAnnouncement,
-  usingKv: () => online(),
+  ready,
+  getBan: (ip) => use().getBan(ip),
+  setBan: (ip, ms, reason) => use().setBan(ip, ms, reason),
+  addReport: (target, reporter, kind) => use().addReport(target, reporter, kind),
+  listBans: () => use().listBans(),
+  unban: (ip) => use().unban(ip),
+  incr: (name, by) => use().incr(name, by),
+  seen: (ip) => use().seen(ip),
+  getStats: (days) => use().getStats(days),
+  getAnnouncement: () => use().getAnnouncement(),
+  setAnnouncement: (a) => use().setAnnouncement(a),
+  addEvent: (e) => use().addEvent(e),
+  listEvents: (q) => use().listEvents(q),
+  size: () => use().size(),
+  backend: () => (db ? 'postgres' : online() ? 'keyvalue' : 'memory'),
+  usingKv: () => !!db || online(),
+  close: () => (db ? db.close() : Promise.resolve()),
 };

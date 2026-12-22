@@ -129,3 +129,12 @@ textarea.ad-input { resize: vertical; }
   .ad-list li { grid-template-columns: 120px 1fr 28px; }
   .ad-input.sm { width: 100%; }
 }
+
+.ad-iplink { border: 0; background: none; padding: 0; color: var(--ink); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.ad-iplink:hover { color: var(--accent); }
+.ad-reason { max-width: 260px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.ad-ipsearch { margin-left: auto; }
+.ad-drawer { position: fixed; inset: 0; z-index: 20; background: rgba(10, 8, 6, .55); backdrop-filter: blur(4px); display: flex; justify-content: flex-end; }
+.ad-drawer-card { width: min(560px, 100vw); height: 100%; overflow-y: auto; background: var(--card); border-left: 1px solid var(--line); padding: 18px; display: grid; gap: 12px; align-content: start; box-shadow: -20px 0 50px rgba(0,0,0,.35); }
+.ad-ipd-status { display: flex; gap: 6px; flex-wrap: wrap; }
+.ad-h4 { margin: 6px 0 0; font-size: .9rem; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
