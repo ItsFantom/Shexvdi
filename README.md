@@ -31,3 +31,7 @@ Bans and the matching queue live in memory, so run a single instance (a restart 
 - Gender filter: users say "I am" in the pop-up; "Meet: Everyone / Women / Men" — both sides' filters must match.
 - Camera effects: soft skin and background blur (MediaPipe selfie segmentation, self-hosted in `public/vendor/selfie`).
 - Share preview (`og.png`, Open Graph/Twitter tags) and installable app (`manifest.webmanifest`, `sw.js`, `icons/`).
+- Bans & reports saved in Render Key Value when `REDIS_URL` is set (`store.js`), memory fallback otherwise.
+- Chat spam filter (`spam.js`): links, phone numbers, social handles / "add me on…", copy-pasted ads; 5 blocked messages in 15 min = 10 min chat mute.
+- 🎲 Icebreaker questions (`icebreakers.js`) and floating emoji reactions.
+- Georgian landing page `/ka` (+ `sitemap.xml`, `robots.txt`). Links can preselect mode: `/?mode=text`.

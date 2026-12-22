@@ -331,3 +331,38 @@ body.text-mode .messages { padding-top: 18px; }
   .vtools .vbtn { width: 32px; height: 32px; }
   .fx-panel { position: fixed; left: 50%; right: auto; bottom: 90px; transform: translateX(-50%); width: min(280px, 90vw); }
 }
+
+/* ---------- icebreakers, reactions, blocked messages ---------- */
+.chat-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line); }
+.tool-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+  font: 700 .86rem var(--font); padding: 7px 12px; border-radius: 999px; cursor: pointer; transition: .12s; }
+.tool-btn:hover:not(:disabled) { border-color: var(--accent); }
+.tool-btn:disabled, .reacts button:disabled { opacity: .4; cursor: not-allowed; }
+.reacts { display: flex; gap: 4px; }
+.reacts button { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); font-size: 1.15rem; cursor: pointer;
+  display: grid; place-items: center; transition: transform .12s; padding: 0; line-height: 1; }
+.reacts button:hover:not(:disabled) { transform: scale(1.15); }
+.reacts button:active:not(:disabled) { transform: scale(.9); }
+
+.line.ice { display: grid; gap: 2px; margin: 8px 0 10px; padding: 10px 14px; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
+.ice-who { font-size: .78rem; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+.ice-q { font-weight: 700; }
+.line.blocked { opacity: .6; text-decoration: line-through; text-decoration-color: var(--warn); }
+.blocked-note { display: block; text-decoration: none; font-size: .8rem; color: var(--warn); font-weight: 600; }
+.line.blocked .blocked-note { display: block; margin-top: 2px; }
+
+.float-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
+.log { position: relative; }
+.floaty { position: absolute; bottom: 8%; font-size: 2.6rem; animation: floatup 2.2s ease-out forwards; will-change: transform, opacity;
+  filter: drop-shadow(0 4px 8px rgba(0,0,0,.35)); }
+@keyframes floatup {
+  0% { transform: translate(0, 0) scale(.5) rotate(0); opacity: 0; }
+  12% { transform: translate(0, -20px) scale(1.15) rotate(var(--rot)); opacity: 1; }
+  100% { transform: translate(var(--drift), -260px) scale(1) rotate(var(--rot)); opacity: 0; }
+}
+@media (max-width: 760px) {
+  .tool-btn span { display: none; }
+  .reacts button { width: 34px; height: 34px; font-size: 1rem; }
+  .chat-tools { padding: 5px 8px; }
+}

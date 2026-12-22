@@ -6,6 +6,9 @@
   <title>Shexvdi — talk to strangers</title>
   <meta name="description" content="Free random video and text chat. Meet new people from Georgia and around the world — one click, no account." />
   <link rel="canonical" href="https://shexvdi.life/" />
+  <link rel="alternate" hreflang="en" href="https://shexvdi.life/" />
+  <link rel="alternate" hreflang="ka" href="https://shexvdi.life/ka" />
+  <link rel="alternate" hreflang="x-default" href="https://shexvdi.life/" />
   <!-- Share preview (Facebook, Messenger, Telegram, WhatsApp, X) -->
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Shexvdi" />
@@ -98,6 +101,7 @@
             <p>Hidden — inappropriate content detected</p>
             <small>Finding someone new…</small>
           </div>
+          <div class="float-layer" id="float-stranger"></div>
           <span class="vlabel"><span id="flag" class="flag" hidden></span>Stranger</span>
           <button id="btn-report" class="vbtn report" title="Report this person" disabled>
             <svg viewBox="0 0 24 24"><path d="M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"/></svg> Report
@@ -105,6 +109,7 @@
         </div>
         <div class="vbox you">
           <video id="local" autoplay playsinline muted></video>
+          <div class="float-layer" id="float-you"></div>
           <span class="vlabel">You</span>
           <div id="fx-panel" class="fx-panel" hidden>
             <p class="fx-title">Camera effects</p>
@@ -138,6 +143,16 @@
         </button>
         <div id="messages" class="messages" aria-live="polite"></div>
         <div id="typing" class="typing" hidden>Stranger is typing…</div>
+        <div class="float-layer" id="float-log"></div>
+        <div class="chat-tools">
+          <button type="button" id="btn-ice" class="tool-btn" disabled title="Ask a random fun question">🎲 <span>Ask something</span></button>
+          <div class="reacts" id="reacts">
+            <button type="button" data-e="😂" title="Haha" disabled>😂</button>
+            <button type="button" data-e="❤️" title="Love" disabled>❤️</button>
+            <button type="button" data-e="👋" title="Wave" disabled>👋</button>
+            <button type="button" data-e="🔥" title="Fire" disabled>🔥</button>
+          </div>
+        </div>
         <form id="chat-form" class="bar">
           <button type="button" id="btn-next" class="action new" disabled>
             <span id="action-label">Start</span><small>Esc</small>
@@ -149,7 +164,7 @@
         </form>
       </section>
     </main>
-    <footer class="mini-foot"><a href="/terms">Terms &amp; Rules</a> · <a href="/privacy">Privacy</a></footer>
+    <footer class="mini-foot"><a href="/ka" hreflang="ka">ქართულად</a> · <a href="/terms">Terms &amp; Rules</a> · <a href="/privacy">Privacy</a></footer>
   </div>
 
   <!-- ============ 18+ POP-UP ============ -->

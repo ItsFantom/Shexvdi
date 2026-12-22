@@ -10,7 +10,8 @@
     fxBtn: $('btn-fx'), fxPanel: $('fx-panel'), fxSoft: $('fx-soft'), fxBlur: $('fx-blur'), fxNote: $('fx-note'),
     remote: $('remote'), local: $('local'), status: $('status'), statusText: $('status-text'),
     mic: $('btn-mic'), cam: $('btn-cam'), action: $('btn-next'), actionLabel: $('action-label'),
-    report: $('btn-report'), reportText: $('btn-report-text'),
+    report: $('btn-report'), reportText: $('btn-report-text'), ice: $('btn-ice'), reacts: $('reacts'),
+    floatLog: $('float-log'), floatStranger: $('float-stranger'), floatYou: $('float-you'),
     messages: $('messages'), typing: $('typing'), form: $('chat-form'), input: $('chat-input'), send: $('send'), toast: $('toast'),
   };
 
@@ -32,7 +33,8 @@
   let iceConfig = null;
   let active = false; // in the chat room
   let mode = 'ended'; // 'searching' | 'connected' | 'ended'
-  let chatMode = store.get('shexvdi.mode') === 'text' ? 'text' : 'video';
+  const urlMode = new URLSearchParams(location.search).get('mode');
+  let chatMode = ['video', 'text'].includes(urlMode) ? urlMode : (store.get('shexvdi.mode') === 'text' ? 'text' : 'video');
   let gender = ['m', 'f', 'x'].includes(store.get('shexvdi.gender')) ? store.get('shexvdi.gender') : 'x';
   let confirmStop = false;
   let typingTimer = null;
@@ -189,6 +191,8 @@
     els.send.disabled = !chatting;
     els.report.disabled = !chatting;
     els.reportText.disabled = !chatting;
+    els.ice.disabled = !chatting;
+    els.reacts.querySelectorAll('button').forEach((b) => { b.disabled = !chatting; });
     els.typing.hidden = true;
     els.messages.querySelector('.searching')?.remove();
 
@@ -245,6 +249,18 @@
       setMode('ended');
     });
     socket.on('chat', (text) => { els.typing.hidden = true; line('them', 'Stranger', text); Snd.message(); });
+    socket.on('ice', ({ q, by }) => {
+      const p = line('ice', null, null);
+      const k = document.createElement('span');
+      k.className = 'ice-who';
+      k.textContent = by === 'you' ? '🎲 You asked' : '🎲 Stranger asked';
+      const qq = document.createElement('span');
+      qq.className = 'ice-q';
+      qq.textContent = q;
+      p.append(k, qq);
+      if (by !== 'you') Snd.message();
+    });
+    socket.on('react', (e) => floatEmoji(chatMode === 'text' ? els.floatLog : els.floatStranger, e));
     socket.on('typing', () => {
       els.typing.hidden = false;
       clearTimeout(typingTimer);
@@ -651,12 +667,47 @@
     socket.emit('report');
   }
 
+  const BLOCKED = {
+    link: "Not sent — links aren't allowed.",
+    phone: "Not sent — phone numbers aren't allowed.",
+    contact: "Not sent — sharing social media or contacts isn't allowed.",
+    ad: 'Not sent — this looks like a copy-pasted ad.',
+    muted: "You're muted for 10 minutes for sending spam.",
+    slow: 'Not sent — slow down a little.',
+  };
+
   function sendMsg() {
     const text = els.input.value.trim();
     if (!text || mode !== 'connected') return;
-    socket.emit('chat', text);
-    line('me', 'You', text);
+    const p = line('me', 'You', text);
     els.input.value = '';
+    socket.emit('chat', text, (res) => {
+      if (!res || res.ok || !BLOCKED[res.reason]) return;
+      p.classList.add('blocked');
+      const note = document.createElement('span');
+      note.className = 'blocked-note';
+      note.textContent = BLOCKED[res.reason];
+      p.appendChild(note);
+      els.messages.scrollTop = els.messages.scrollHeight;
+    });
+  }
+
+  function floatEmoji(layer, e) {
+    if (!layer) return;
+    const n = document.createElement('span');
+    n.className = 'floaty';
+    n.textContent = e;
+    n.style.left = `${15 + Math.random() * 70}%`;
+    n.style.setProperty('--drift', `${Math.round(Math.random() * 60 - 30)}px`);
+    n.style.setProperty('--rot', `${Math.round(Math.random() * 40 - 20)}deg`);
+    layer.appendChild(n);
+    n.addEventListener('animationend', () => n.remove());
+  }
+
+  function react(e) {
+    if (mode !== 'connected') return;
+    socket.emit('react', e);
+    floatEmoji(chatMode === 'text' ? els.floatLog : els.floatYou, e);
   }
 
   function toggleTrack(kind, btn) {
@@ -846,6 +897,11 @@
   wantPick.onChange(onFilterChange);
 
   els.action.addEventListener('click', onAction);
+  els.ice.addEventListener('click', () => { if (mode === 'connected') socket.emit('ice'); });
+  els.reacts.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-e]');
+    if (b) react(b.dataset.e);
+  });
   els.report.addEventListener('click', report);
   els.reportText.addEventListener('click', report);
   els.mic.addEventListener('click', () => toggleTrack('audio', els.mic));

@@ -6,6 +6,13 @@ const express = require('express');
 const helmet = require('helmet');
 const { Server } = require('socket.io');
 const geoip = require('fast-geoip');
+const store = require('./store');
+const { checkMessage, RepeatTracker } = require('./spam');
+const QUESTIONS = require('./icebreakers');
+const REACTIONS = ['😂', '❤️', '👋', '🔥'];
+const repeats = new RepeatTracker();
+const spamStrikes = new Map(); // ip -> [timestamps]
+const mutedUntil = new Map(); // ip -> timestamp
 
 const PORT = process.env.PORT || 3000;
 const REPORTS_TO_BAN = Number(process.env.REPORTS_TO_BAN || 3);
@@ -68,8 +75,6 @@ const io = new Server(server, { maxHttpBufferSize: 64 * 1024 });
 const waiting = []; // sockets waiting for a partner
 const partners = new Map(); // socket.id -> partner socket
 const socketsPerIp = new Map(); // ip -> count
-const bans = new Map(); // ip -> expiry timestamp
-const reports = new Map(); // reported ip -> Map(reporter ip -> timestamp)
 
 const now = () => Date.now();
 
@@ -77,16 +82,6 @@ function clientIp(socket) {
   const xff = socket.handshake.headers['x-forwarded-for'];
   if (xff) return String(xff).split(',')[0].trim();
   return socket.handshake.address;
-}
-
-function isBanned(ip) {
-  const until = bans.get(ip);
-  if (!until) return false;
-  if (until < now()) {
-    bans.delete(ip);
-    return false;
-  }
-  return true;
 }
 
 function removeFromQueue(socket) {
@@ -173,35 +168,45 @@ function cleanFilter(raw) {
 }
 
 // Count a report (manual or automatic) against the reporter's current partner.
-function fileReport(socket, kind) {
+async function fileReport(socket, kind) {
   const partner = partners.get(socket.id);
   if (!partner) return;
   const ip = socket.data.ip;
   const target = partner.data.ip;
-  const t = now();
   socket.emit('reported', { kind });
   unpair(socket, 'next');
-  if (target === ip) return tryMatch(socket);
+  tryMatch(socket);
+  if (target === ip) return;
 
-  const byReporter = reports.get(target) || new Map();
-  byReporter.set(ip, t);
-  for (const [r, ts] of byReporter) if (t - ts > 24 * 3600e3) byReporter.delete(r);
-  reports.set(target, byReporter);
-  console.log(`[report:${kind}] ${target} now has ${byReporter.size} report(s)`);
-
-  if (byReporter.size >= REPORTS_TO_BAN) {
-    bans.set(target, t + BAN_HOURS * 3600e3);
-    reports.delete(target);
+  const count = await store.addReport(target, ip);
+  console.log(`[report:${kind}] ${target} now has ${count} report(s)`);
+  if (count >= REPORTS_TO_BAN) {
+    const until = await store.setBan(target, BAN_HOURS * 3600e3);
     for (const s of io.sockets.sockets.values()) {
       if (s.data.ip === target) {
         unpair(s, 'left');
-        s.emit('banned', { until: bans.get(target) });
+        removeFromQueue(s);
+        s.emit('banned', { until });
         s.disconnect(true);
       }
     }
     console.log(`[ban] ${target} banned for ${BAN_HOURS}h after ${REPORTS_TO_BAN} reports`);
   }
-  tryMatch(socket);
+}
+
+// Spam: block the message, and mute chat for 10 minutes after 5 blocked messages in 15 minutes.
+function spamStrike(ip) {
+  const t = now();
+  const list = (spamStrikes.get(ip) || []).filter((x) => t - x < 15 * 60e3);
+  list.push(t);
+  spamStrikes.set(ip, list);
+  if (list.length >= 5) {
+    mutedUntil.set(ip, t + 10 * 60e3);
+    spamStrikes.delete(ip);
+    console.log(`[spam] ${ip} muted for 10 min`);
+    return true;
+  }
+  return false;
 }
 
 /* ---------------- sockets ---------------- */
@@ -213,10 +218,12 @@ io.on('connection', (socket) => {
     socket.emit('hello', { country: c });
   });
 
-  if (isBanned(ip)) {
-    socket.emit('banned', { until: bans.get(ip) });
-    return socket.disconnect(true);
-  }
+  const banCheck = store.getBan(ip).then((until) => {
+    if (!until) return false;
+    socket.emit('banned', { until });
+    socket.disconnect(true);
+    return true;
+  });
   const count = (socketsPerIp.get(ip) || 0) + 1;
   if (count > MAX_SOCKETS_PER_IP) {
     socket.emit('error-msg', 'Too many open tabs. Close one and try again.');
@@ -228,6 +235,7 @@ io.on('connection', (socket) => {
     if (!rateOk(socket, 'join', 600)) return;
     if (payload.adult !== true) return socket.emit('error-msg', 'You must confirm you are 18+.');
     await countryReady;
+    if (await banCheck) return;
     socket.data.agreed = true;
     applyPrefs(socket, payload);
     unpair(socket, 'next');
@@ -252,15 +260,42 @@ io.on('connection', (socket) => {
     if (partner && data && typeof data === 'object') partner.emit('signal', data);
   });
 
-  socket.on('chat', (text) => {
+  socket.on('chat', (text, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
     const partner = partners.get(socket.id);
-    if (!partner || typeof text !== 'string') return;
+    if (!partner || typeof text !== 'string') return reply({ ok: false, reason: 'nochat' });
     const t = now();
+    if ((mutedUntil.get(ip) || 0) > t) return reply({ ok: false, reason: 'muted', until: mutedUntil.get(ip) });
     socket.data.chatTimes = socket.data.chatTimes.filter((x) => t - x < 5000);
-    if (socket.data.chatTimes.length >= 8) return socket.emit('error-msg', 'Slow down a little.');
+    if (socket.data.chatTimes.length >= 8) return reply({ ok: false, reason: 'slow' });
     socket.data.chatTimes.push(t);
     const clean = text.trim().slice(0, 500);
-    if (clean) partner.emit('chat', clean);
+    if (!clean) return reply({ ok: false, reason: 'empty' });
+    const bad = checkMessage(clean) || (repeats.isRepeatedAd(ip, clean, partner.id) ? 'ad' : null);
+    if (bad) {
+      const muted = spamStrike(ip);
+      return reply({ ok: false, reason: muted ? 'muted' : bad, until: mutedUntil.get(ip) });
+    }
+    partner.emit('chat', clean);
+    reply({ ok: true });
+  });
+
+  socket.on('ice', () => {
+    const partner = partners.get(socket.id);
+    if (!partner || !rateOk(socket, 'ice', 3000)) return;
+    const used = (socket.data.iceUsed ||= new Set());
+    let i;
+    do { i = Math.floor(Math.random() * QUESTIONS.length); } while (used.has(i) && used.size < QUESTIONS.length);
+    used.add(i);
+    if (used.size >= QUESTIONS.length) used.clear();
+    socket.emit('ice', { q: QUESTIONS[i], by: 'you' });
+    partner.emit('ice', { q: QUESTIONS[i], by: 'stranger' });
+  });
+
+  socket.on('react', (emoji) => {
+    const partner = partners.get(socket.id);
+    if (!partner || !REACTIONS.includes(emoji) || !rateOk(socket, 'react', 250)) return;
+    partner.emit('react', emoji);
   });
 
   socket.on('typing', () => {
@@ -286,14 +321,12 @@ io.on('connection', (socket) => {
 // Broadcast online count.
 setInterval(() => io.emit('online', io.engine.clientsCount), 5000);
 
-// Housekeeping for expired bans / reports.
+// Housekeeping.
 setInterval(() => {
   const t = now();
-  for (const [k, v] of bans) if (v < t) bans.delete(k);
-  for (const [k, m] of reports) {
-    for (const [r, ts] of m) if (t - ts > 24 * 3600e3) m.delete(r);
-    if (!m.size) reports.delete(k);
-  }
+  repeats.sweep();
+  for (const [k, v] of mutedUntil) if (v < t) mutedUntil.delete(k);
+  for (const [k, l] of spamStrikes) if (!l.some((x) => t - x < 15 * 60e3)) spamStrikes.delete(k);
 }, 10 * 60e3);
 
 server.listen(PORT, () => console.log(`Shexvdi listening on :${PORT}`));
