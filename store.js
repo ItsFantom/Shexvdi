@@ -75,4 +75,36 @@ setInterval(() => {
   }
 }, 10 * 60e3).unref();
 
-module.exports = { getBan, setBan, addReport, usingKv: () => online() };
+// Generic key/value with expiry (used for Plus passes and payment orders).
+const memKv = new Map(); // key -> { v, exp }
+const kv = {
+  async get(key) {
+    if (online()) {
+      try { const v = await redis.get(key); return v === null ? null : JSON.parse(v); } catch (e) { console.warn('[kv] get', e.message); }
+    }
+    const e = memKv.get(key);
+    if (!e) return null;
+    if (e.exp && e.exp < Date.now()) { memKv.delete(key); return null; }
+    return e.v;
+  },
+  async set(key, value, ttlMs) {
+    memKv.set(key, { v: value, exp: ttlMs ? Date.now() + ttlMs : 0 });
+    if (online()) {
+      try {
+        if (ttlMs) await redis.set(key, JSON.stringify(value), 'PX', Math.max(1, Math.round(ttlMs)));
+        else await redis.set(key, JSON.stringify(value));
+      } catch (e) { console.warn('[kv] set', e.message); }
+    }
+  },
+  /** Sets only if missing; returns true if this call set it (used to fulfil each payment once). */
+  async claim(key, ttlMs) {
+    if (online()) {
+      try { return (await redis.set(key, '1', 'PX', ttlMs, 'NX')) === 'OK'; } catch (e) { console.warn('[kv] claim', e.message); }
+    }
+    if (memKv.has(key)) return false;
+    memKv.set(key, { v: 1, exp: Date.now() + ttlMs });
+    return true;
+  },
+};
+
+module.exports = { getBan, setBan, addReport, kv, usingKv: () => online() };

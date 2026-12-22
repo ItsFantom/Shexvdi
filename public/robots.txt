@@ -3,3 +3,4 @@ Allow: /
 Disallow: /api/
 
 Sitemap: https://shexvdi.life/sitemap.xml
+Disallow: /admin-plus

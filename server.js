@@ -9,6 +9,7 @@ const geoip = require('fast-geoip');
 const store = require('./store');
 const { checkMessage, RepeatTracker } = require('./spam');
 const QUESTIONS = require('./icebreakers');
+const plus = require('./plus');
 const REACTIONS = ['😂', '❤️', '👋', '🔥'];
 const repeats = new RepeatTracker();
 const spamStrikes = new Map(); // ip -> [timestamps]
@@ -39,6 +40,7 @@ app.use(
 );
 
 app.get('/healthz', (_req, res) => res.send('ok'));
+app.use(plus.router());
 
 // ICE servers: free public STUN + optional TURN from env vars.
 app.get('/api/ice', (_req, res) => {
@@ -141,8 +143,9 @@ function tryMatch(socket) {
   }
   const id = Math.random().toString(36).slice(2, 10);
   const mode = socket.data.mode;
-  socket.emit('matched', { id, initiator: true, mode, country: match.data.country });
-  match.emit('matched', { id, initiator: false, mode, country: socket.data.country });
+  const isPlus = (s) => !!(s.data.plusUntil && s.data.plusUntil > Date.now());
+  socket.emit('matched', { id, initiator: true, mode, country: match.data.country, plus: isPlus(match) });
+  match.emit('matched', { id, initiator: false, mode, country: socket.data.country, plus: isPlus(socket) });
 }
 
 function rateOk(socket, key, minMs) {
@@ -160,6 +163,15 @@ function applyPrefs(socket, payload) {
   if ('mode' in payload) socket.data.mode = pick(payload.mode, ['video', 'text'], 'video');
   if ('gender' in payload) socket.data.gender = pick(payload.gender, ['m', 'f', 'x'], 'x');
   if ('want' in payload) socket.data.want = pick(payload.want, ['any', 'm', 'f'], 'any');
+  // Country and gender filters are Shexvdi Plus perks.
+  if (socket.data.plusUntil && socket.data.plusUntil < Date.now()) socket.data.plusUntil = 0;
+  if (!socket.data.plusUntil) { socket.data.filter = 'any'; socket.data.want = 'any'; }
+}
+
+async function refreshPlus(socket, code) {
+  const p = code ? await plus.getPlus(code) : null;
+  socket.data.plusUntil = p ? p.until : 0;
+  socket.emit('plus-status', p ? { active: true, until: p.until } : { active: false });
 }
 
 function cleanFilter(raw) {
@@ -236,6 +248,7 @@ io.on('connection', (socket) => {
     if (payload.adult !== true) return socket.emit('error-msg', 'You must confirm you are 18+.');
     await countryReady;
     if (await banCheck) return;
+    await refreshPlus(socket, payload.plusCode);
     socket.data.agreed = true;
     applyPrefs(socket, payload);
     unpair(socket, 'next');
