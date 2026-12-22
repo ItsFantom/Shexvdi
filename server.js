@@ -78,6 +78,13 @@ const socketsPerIp = new Map(); // ip -> count
 
 const now = () => Date.now();
 
+// Recent moderation activity for the admin panel (newest first, last 300).
+const events = [];
+function logEvent(type, data = {}) {
+  events.unshift({ t: now(), type, ...data });
+  if (events.length > 300) events.length = 300;
+}
+
 function clientIp(socket) {
   const xff = socket.handshake.headers['x-forwarded-for'];
   if (xff) return String(xff).split(',')[0].trim();
@@ -94,6 +101,12 @@ function unpair(socket, reason = 'left') {
   if (!partner) return;
   partners.delete(socket.id);
   partners.delete(partner.id);
+  if (socket.data.chatStart) {
+    const secs = Math.round((now() - socket.data.chatStart) / 1000);
+    store.incr('chat_secs', Math.min(secs, 4 * 3600));
+    store.incr('chats_ended');
+  }
+  socket.data.chatStart = partner.data.chatStart = 0;
   partner.emit('partner-left', { reason });
 }
 
@@ -141,6 +154,9 @@ function tryMatch(socket) {
   }
   const id = Math.random().toString(36).slice(2, 10);
   const mode = socket.data.mode;
+  socket.data.chatStart = match.data.chatStart = now();
+  store.incr('chats');
+  store.incr(`chats_${mode}`);
   socket.emit('matched', { id, initiator: true, mode, country: match.data.country });
   match.emit('matched', { id, initiator: false, mode, country: socket.data.country });
 }
@@ -180,8 +196,12 @@ async function fileReport(socket, kind) {
 
   const count = await store.addReport(target, ip);
   console.log(`[report:${kind}] ${target} now has ${count} report(s)`);
+  store.incr(kind === 'auto' ? 'auto_flags' : 'reports');
+  logEvent(kind === 'auto' ? 'auto-flag' : 'report', { ip: target, country: partner.data.country, by: ip, count });
   if (count >= REPORTS_TO_BAN) {
     const until = await store.setBan(target, BAN_HOURS * 3600e3);
+    store.incr('bans');
+    logEvent('ban', { ip: target, country: partner.data.country, until, detail: `auto: ${count} reports` });
     for (const s of io.sockets.sockets.values()) {
       if (s.data.ip === target) {
         unpair(s, 'left');
@@ -204,6 +224,7 @@ function spamStrike(ip) {
     mutedUntil.set(ip, t + 10 * 60e3);
     spamStrikes.delete(ip);
     console.log(`[spam] ${ip} muted for 10 min`);
+    logEvent('mute', { ip, detail: 'muted 10 min for spam' });
     return true;
   }
   return false;
@@ -212,7 +233,9 @@ function spamStrike(ip) {
 /* ---------------- sockets ---------------- */
 io.on('connection', (socket) => {
   const ip = clientIp(socket);
-  socket.data = { ip, country: null, filter: 'any', mode: 'video', gender: 'x', want: 'any', rate: {}, recent: new Set(), agreed: false, chatTimes: [] };
+  socket.data = { ip, country: null, filter: 'any', mode: 'video', gender: 'x', want: 'any', rate: {}, recent: new Set(), agreed: false, chatTimes: [], connectedAt: Date.now() };
+  store.seen(ip);
+  store.getAnnouncement().then((a) => { if (a) socket.emit('announce', a); }).catch(() => {});
   const countryReady = lookupCountry(ip).then((c) => {
     socket.data.country = c;
     socket.emit('hello', { country: c });
@@ -273,10 +296,13 @@ io.on('connection', (socket) => {
     if (!clean) return reply({ ok: false, reason: 'empty' });
     const bad = checkMessage(clean) || (repeats.isRepeatedAd(ip, clean, partner.id) ? 'ad' : null);
     if (bad) {
+      store.incr('spam_blocked');
+      logEvent('spam', { ip, country: socket.data.country, detail: bad, text: clean.slice(0, 120) });
       const muted = spamStrike(ip);
       return reply({ ok: false, reason: muted ? 'muted' : bad, until: mutedUntil.get(ip) });
     }
     partner.emit('chat', clean);
+    store.incr('messages');
     reply({ ok: true });
   });
 
@@ -317,6 +343,9 @@ io.on('connection', (socket) => {
     else socketsPerIp.set(ip, c);
   });
 });
+
+// Admin panel at /admin (same service, password = ADMIN_KEY).
+require('./admin')(app, io, { partners, waiting, events, logEvent, removeFromQueue, unpair, mutedUntil });
 
 // Broadcast online count.
 setInterval(() => io.emit('online', io.engine.clientsCount), 5000);

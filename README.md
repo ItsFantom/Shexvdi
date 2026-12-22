@@ -35,3 +35,8 @@ Bans and the matching queue live in memory, so run a single instance (a restart 
 - Chat spam filter (`spam.js`): links, phone numbers, social handles / "add me on…", copy-pasted ads; 5 blocked messages in 15 min = 10 min chat mute.
 - 🎲 Icebreaker questions (`icebreakers.js`) and floating emoji reactions.
 - Georgian landing page `/ka` (+ `sitemap.xml`, `robots.txt`). Links can preselect mode: `/?mode=text`.
+
+## Admin panel
+`/admin` — log in with `ADMIN_KEY`. Overview (live counts, 7-day visitors/chats, countries, today's safety numbers),
+Live (everyone online, kick/ban), Activity (reports, nudity flags, blocked spam with the text, bans), Bans (list, unban,
+manual ban), Announcement (banner on the site). Daily stats are saved in Key Value; the activity feed is in memory.

@@ -270,6 +270,13 @@
       ? 'Inappropriate content was hidden and reported. Finding someone new.'
       : 'Thanks — report sent. Finding someone new.'));
     socket.on('error-msg', (m) => toast(m));
+    socket.on('announce', (a) => {
+      const box = $('announce');
+      if (!a || !a.text || store.get('shexvdi.annDismissed') === String(a.id)) { box.hidden = true; return; }
+      $('announce-text').textContent = a.text;
+      box.dataset.id = a.id;
+      box.hidden = false;
+    });
     socket.on('banned', ({ until }) => {
       const when = new Date(until).toLocaleString();
       active = false;
@@ -277,7 +284,7 @@
       setMode('ended');
       els.action.disabled = true;
       els.statusText.textContent = 'Temporarily banned';
-      sys(`You've been temporarily banned after multiple reports. Try again after ${when}.`);
+      sys(`You've been temporarily banned for breaking the rules. Try again after ${when}.`);
     });
     socket.on('disconnect', () => {
       if (active && mode !== 'ended') {
@@ -921,6 +928,11 @@
     }
   });
   window.addEventListener('beforeunload', () => { if (socket) socket.emit('stop'); });
+
+  $('announce-x').addEventListener('click', () => {
+    store.set('shexvdi.annDismissed', $('announce').dataset.id || '');
+    $('announce').hidden = true;
+  });
 
   /* ---------------- boot ---------------- */
   renderGateGender();

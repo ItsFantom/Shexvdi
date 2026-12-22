@@ -366,3 +366,9 @@ body.text-mode .messages { padding-top: 18px; }
   .reacts button { width: 34px; height: 34px; font-size: 1rem; }
   .chat-tools { padding: 5px 8px; }
 }
+
+/* ---------- site-wide announcement ---------- */
+.announce { display: flex; align-items: center; gap: 10px; padding: 9px 44px 9px 16px; position: relative; font-weight: 600; font-size: .92rem; color: #fff;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.announce-ic { flex: none; }
+.announce-x { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); border: 0; background: rgba(0,0,0,.15); color: #fff; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; font-size: 1.1rem; line-height: 1; }
